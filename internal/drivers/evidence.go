@@ -87,7 +87,7 @@ func enrichRecommendations(ctx context.Context, command runner.Runner, rules []r
 				Module: rule.module, Package: rule.packageName, Version: installedVersion, NewVersion: repositoryVersion, Description: rule.description,
 				Evidence: fmt.Sprintf("Exact %s ID %s; package found in an enabled XBPS repository", rule.bus, rule.id), Reason: reason,
 				Available: available, Installed: installed, Active: active,
-				CanInstall: available && !installed && reason == "", CanUpdate: installed && available && installedVersion != repositoryVersion, CanRemove: installed && !active,
+				CanInstall: available && !installed && reason == "", CanUpdate: installed && available && installedVersion != repositoryVersion, CanRemove: installed && !active && !strings.HasPrefix(rule.packageName, "linux-firmware-"),
 			})
 			alternative, ok := dkmsAlternatives[rule.module]
 			if !ok {
@@ -123,6 +123,16 @@ func enrichVendorFirmware(ctx context.Context, command runner.Runner, devices []
 		installedVersion, installed := packageVersion(ctx, command, false, packageName)
 		repositoryVersion, available := packageVersion(ctx, command, true, packageName)
 		if !installed && !available {
+			continue
+		}
+		duplicate := false
+		for _, candidate := range devices[index].Candidates {
+			if candidate.Package == packageName {
+				duplicate = true
+				break
+			}
+		}
+		if duplicate {
 			continue
 		}
 		evidence := devices[index].Bus + " vendor " + devices[index].ID[:4] + " and " + devices[index].Category + " device class; package verified in Void repositories"

@@ -54,6 +54,24 @@ func TestActiveDriverPackageCannotBeRemoved(t *testing.T) {
 	}
 }
 
+func TestSharedFirmwarePackageCannotBeRemovedWhenDeviceIsUnbound(t *testing.T) {
+	rules, err := parseRules("USB\t0BDA:C811\trtw88_8821cu\tlinux-firmware-network\tRealtek RTL8821CU USB Wi-Fi\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := evidenceRunner{
+		"xbps-query -p pkgver linux-firmware-network":    {Stdout: []byte("linux-firmware-network-20260101_1\n")},
+		"xbps-query -R -p pkgver linux-firmware-network": {Stdout: []byte("linux-firmware-network-20260101_1\n")},
+	}
+	devices := []Device{{Bus: "USB", ID: "0BDA:C811", Category: "Wi-Fi"}}
+
+	enrichRecommendations(context.Background(), command, rules, devices)
+
+	if len(devices[0].Candidates) != 1 || devices[0].Candidates[0].CanRemove {
+		t.Fatalf("candidate = %#v", devices[0].Candidates)
+	}
+}
+
 func TestDoesNotOfferUnmodelledDriverSwitch(t *testing.T) {
 	rules, err := parseRules("USB\t0BDA:C811\t8821cu\trtl8821cu-dkms\tRealtek RTL8821CU USB Wi-Fi driver\n")
 	if err != nil {
@@ -129,5 +147,18 @@ func TestAddsVoidFirmwareForDetectedWiFiVendor(t *testing.T) {
 	enrichVendorFirmware(context.Background(), command, devices)
 	if len(devices[0].Candidates) != 1 || devices[0].Candidates[0].Package != "linux-firmware-broadcom" || !devices[0].Candidates[0].CanInstall || devices[0].Candidates[0].CanRemove {
 		t.Fatalf("candidate = %#v", devices[0].Candidates)
+	}
+}
+
+func TestVendorFirmwareDoesNotDuplicateExactRecommendation(t *testing.T) {
+	command := evidenceRunner{
+		"xbps-query -R -p pkgver linux-firmware-network": {Stdout: []byte("linux-firmware-network-20260810_1\n")},
+	}
+	devices := []Device{{Bus: "USB", ID: "0BDA:C811", Category: "Wi-Fi", Candidates: []Candidate{{Package: "linux-firmware-network"}}}}
+
+	enrichVendorFirmware(context.Background(), command, devices)
+
+	if len(devices[0].Candidates) != 1 {
+		t.Fatalf("candidates = %#v", devices[0].Candidates)
 	}
 }
