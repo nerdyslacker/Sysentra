@@ -96,21 +96,37 @@ func (r installedDriverRunner) Run(_ context.Context, name string, args ...strin
 		return runner.Result{Stdout: []byte("/usr/src/rtl8821cu-5.12/dkms.conf\n")}, nil
 	case name == "/usr/bin/dkms" && reflect.DeepEqual(args, []string{"status"}):
 		return runner.Result{Stdout: []byte(r.dkmsStatus)}, nil
-	case name == "/usr/bin/modinfo" && reflect.DeepEqual(args, []string{"-F", "filename", "8821cu"}):
-		return runner.Result{Stdout: []byte("/usr/lib/modules/6.12/updates/dkms/8821cu.ko.zst\n")}, nil
+	case name == "/usr/bin/modinfo" && len(args) == 5 && args[0] == "-k" && args[2] == "-F" && args[3] == "filename" && args[4] == "8821cu":
+		return runner.Result{Stdout: []byte("/usr/lib/modules/" + args[1] + "/updates/dkms/8821cu.ko.zst\n")}, nil
 	default:
 		return runner.Result{}, errors.New("unexpected command")
 	}
 }
 
 func TestVerifyInstalledDriverRequiresDKMSBuildAndResolvableModule(t *testing.T) {
-	err := verifyInstalledDriverPackages(context.Background(), installedDriverRunner{dkmsStatus: "rtl8821cu/5.12, 6.12, x86_64: installed\n"}, []string{"rtl8821cu-dkms"}, []string{"8821cu"})
+	err := verifyInstalledDriverPackages(context.Background(), installedDriverRunner{dkmsStatus: "rtl8821cu/5.12, 6.12, x86_64: installed\nrtl8821cu/5.12, 6.6, x86_64: installed\n"}, []string{"rtl8821cu-dkms"}, []string{"8821cu"}, []string{"6.6", "6.12"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = verifyInstalledDriverPackages(context.Background(), installedDriverRunner{dkmsStatus: "rtl8821cu/5.12, 6.12, x86_64: built\n"}, []string{"rtl8821cu-dkms"}, []string{"8821cu"})
-	if err == nil || !strings.Contains(err.Error(), "no installed DKMS build") {
+	err = verifyInstalledDriverPackages(context.Background(), installedDriverRunner{dkmsStatus: "rtl8821cu/5.12, 6.12, x86_64: installed\nrtl8821cu/5.12, 6.6, x86_64: built\n"}, []string{"rtl8821cu-dkms"}, []string{"8821cu"}, []string{"6.6", "6.12"})
+	if err == nil || !strings.Contains(err.Error(), "kernel 6.6") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestInstalledKernelVersionsIgnoresNonDirectories(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "6.12.1_1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "6.6.2_1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "README"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if versions := installedModuleKernelVersions(root); !reflect.DeepEqual(versions, []string{"6.12.1_1", "6.6.2_1"}) {
+		t.Fatalf("versions = %#v", versions)
 	}
 }
 
