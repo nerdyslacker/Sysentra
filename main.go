@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -57,7 +58,9 @@ func main() {
 	var tray *application.SystemTray
 	var trayMenu *application.Menu
 	var trayStatus *application.MenuItem
+	var availableUpdates atomic.Int64
 	updateMonitor, err := appservice.NewUpdateMonitorService(monitorContext, packageService, settings.NewUpdateChecksStore(), func(result appservice.UpdateCheckResultView, notify bool) {
+		availableUpdates.Store(int64(result.Total))
 		label := updateStatusLabel(result.Total)
 		icon := appIcon
 		if result.Total > 0 {
@@ -99,6 +102,17 @@ func main() {
 	environmentService := appservice.NewEnvironmentService(environment.NewManager(home), transactionClient)
 	systemService := appservice.NewSystemService(kernel.NewInventory(commandRunner), repositories.NewInventory(commandRunner), mirrors.NewClient(), settings.NewMirrorRecoveryStore(), xbpsconfig.NewInventory(), firmware.NewInventory(commandRunner), firewall.NewInventory(commandRunner), drivers.NewInventory(commandRunner), transactionClient, services.NewUserInventory(commandRunner, userServiceRoot, "/proc"), services.NewUserManager(commandRunner, userServiceRoot), services.NewUserInventory(commandRunner, turnstileRoot, "/proc"), services.NewTurnstileManager(commandRunner, turnstileRoot), shares.NewInventory(), accounts.NewInventory())
 	var window *application.WebviewWindow
+	showWindow := func() {
+		if window == nil {
+			return
+		}
+		window.Show()
+		window.Restore()
+		window.Focus()
+		if availableUpdates.Load() > 0 {
+			window.EmitEvent("navigation:updates")
+		}
+	}
 	app := application.New(application.Options{
 		Name:        "Sysentra",
 		Description: "Software and system management for Void Linux",
@@ -128,10 +142,7 @@ func main() {
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: applicationID,
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
-				if window != nil {
-					window.Restore()
-					window.Show().Focus()
-				}
+				showWindow()
 			},
 		},
 	})
@@ -174,11 +185,11 @@ func main() {
 			}
 		}()
 	})
-	trayMenu.Add("Show Sysentra").OnClick(func(*application.Context) { window.Show().Focus() })
+	trayMenu.Add("Show Sysentra").OnClick(func(*application.Context) { showWindow() })
 	trayMenu.AddSeparator()
 	trayMenu.Add("Quit").OnClick(func(*application.Context) { app.Quit() })
 	tray.SetMenu(trayMenu)
-	tray.OnClick(func() { window.Show().Focus() })
+	tray.OnClick(showWindow)
 	app.OnShutdown(stopMonitor)
 
 	if err := app.Run(); err != nil {

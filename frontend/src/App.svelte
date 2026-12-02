@@ -293,6 +293,7 @@
         transactionExecutionLogs = [...transactionExecutionLogs.slice(-499), entry.line];
       }
     });
+    const stopTrayNavigation = Events.On('navigation:updates', () => selectView('Updates'));
     restoreAdditionalSources();
     loadSystemFonts();
     GetSystemInfo().then((info) => systemName = info.name).catch(() => {});
@@ -304,6 +305,7 @@
       window.removeEventListener('pointerdown', usePointerFocus, true);
       window.removeEventListener('keydown', useKeyboardFocus, true);
       stopTransactionLogs();
+      stopTrayNavigation();
     };
   });
 
