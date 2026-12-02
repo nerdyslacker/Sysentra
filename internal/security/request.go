@@ -8,7 +8,7 @@ import (
 
 const (
 	APIVersion       = 1
-	HelperAPIVersion = 22
+	HelperAPIVersion = 23
 )
 
 type Operation string
@@ -73,17 +73,18 @@ func (r PackageRequest) Validate() error {
 	if r.Operation != Downgrade && r.TargetVersion != "" {
 		return errors.New("target version is only valid for downgrade")
 	}
-	if r.Operation == RemoveDriver {
+	if r.Operation == RemoveDriver || len(r.DriverModules) != 0 {
+		if r.Operation != RemoveDriver && r.Operation != Install && r.Operation != Update {
+			return errors.New("driver modules are only valid for driver installation, update, or removal")
+		}
 		if len(r.DriverModules) != len(r.Packages) {
-			return errors.New("driver removal requires one module for each package")
+			return errors.New("driver transaction requires one module for each package")
 		}
 		for _, module := range r.DriverModules {
 			if !modulePattern.MatchString(module) {
 				return fmt.Errorf("invalid driver module %q", module)
 			}
 		}
-	} else if len(r.DriverModules) != 0 {
-		return errors.New("driver modules are only valid for driver removal")
 	}
 	if len(r.Packages) == 0 || len(r.Packages) > 128 {
 		return errors.New("package operation requires 1 to 128 packages")

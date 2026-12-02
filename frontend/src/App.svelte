@@ -5,7 +5,7 @@
   import type { AccountHistoryView, AdditionalSourceView, DriverDeviceView, EnvironmentVariableView, FirewallChangeInput, FirewallRuleView, FirewallView, FirmwareDeviceView, FlatpakRemoteView, GroupView, KernelStatusView, KernelView, MirrorView, NFSMountView, PackageDetailsView, PackageTransactionPlanView, PackageView, RepositoryKeyView, RepositoryView, SambaServerView, SambaShareView, ServiceDetailsView, ServiceView, TransactionHistoryView, UserView, XBPSConfigRuleView } from '../bindings/sysentra/internal/app/models';
   import { Discover, FindOwningPackage, GetPackageDetails, ListAdditionalSources, ListInstalled, ListUpdates, SetAdditionalSourceEnabled } from '../bindings/sysentra/internal/app/packageservice';
   import { ListSystemFonts } from '../bindings/sysentra/internal/app/fontservice';
-  import { AuthorizeSession, CommitPackage, ListTransactionHistory, PreviewDatabaseSync, PreviewDowngrade, PreviewDriverRemoval, PreviewFlatpakCleanup, PreviewMaintenance, PreviewPackage, PreviewPackages, PreviewSystemUpgrade } from '../bindings/sysentra/internal/app/packagetransactionservice';
+  import { AuthorizeSession, CommitPackage, ListTransactionHistory, PreviewDatabaseSync, PreviewDowngrade, PreviewDriverPackage, PreviewDriverRemoval, PreviewFlatpakCleanup, PreviewMaintenance, PreviewPackage, PreviewPackages, PreviewSystemUpgrade } from '../bindings/sysentra/internal/app/packagetransactionservice';
   import { ChangeFlatpakRemote, ListFlatpakRemotes } from '../bindings/sysentra/internal/app/flatpakremoteservice';
   import { InspectRepositoryKey } from '../bindings/sysentra/internal/app/repositorytrustservice';
   import { GetUpdatePreferences, PublishUpdateCount, SetUpdatePreferences } from '../bindings/sysentra/internal/app/updatemonitorservice';
@@ -638,7 +638,7 @@
     if (name === 'Reconfigure packages') return void openMaintenance(name, description, 'reconfigure-all', false);
   }
 
-  async function openNamedPackageTransaction(title: string, description: string, packageNames: string[], action: 'install' | 'update' | 'remove' | 'purge' | 'reconfigure') {
+  async function openNamedPackageTransaction(title: string, description: string, packageNames: string[], action: 'install' | 'update' | 'remove' | 'purge' | 'reconfigure', driverModule = '') {
     if (focusMinimizedTransaction()) return;
     if (packageNames.length === 0) return;
     confirmation = { title, description, destructive: action === 'remove' || action === 'purge' };
@@ -652,7 +652,7 @@
     confirmationDialog.showModal();
     const sequence = ++transactionSequence;
     try {
-      const plan = await PreviewPackages('xbps', packageNames, action, '');
+      const plan = driverModule ? await PreviewDriverPackage(packageNames[0], driverModule, action) : await PreviewPackages('xbps', packageNames, action, '');
       if (sequence === transactionSequence) transactionPlan = plan;
     } catch (error) {
       if (sequence === transactionSequence) transactionError = error instanceof Error ? error.message : String(error);
@@ -668,7 +668,8 @@
       void openDriverRemoval(candidate.package, candidate.module, `${candidate.evidence}.${reboot}`);
       return;
     }
-    void openNamedPackageTransaction(`${verb} ${candidate.package}`, `${candidate.evidence}.${reboot}`, [candidate.package], action);
+    const driverModule = candidate.package.endsWith('-dkms') ? candidate.module : '';
+    void openNamedPackageTransaction(`${verb} ${candidate.package}`, `${candidate.evidence}.${reboot}`, [candidate.package], action, driverModule);
   }
 
   async function openDriverRemoval(packageName: string, module: string, description: string) {

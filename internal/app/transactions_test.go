@@ -232,6 +232,15 @@ func TestPackageTransactionServicePlansDriverRemovalWithModuleEvidence(t *testin
 	}
 }
 
+func TestPackageTransactionServicePlansDriverInstallWithModuleEvidence(t *testing.T) {
+	client := &transactionClientStub{plan: transactions.Plan{ExpiresAt: time.Unix(100, 0)}}
+	service := NewPackageTransactionService(client, &transactionRunnerStub{})
+	plan, err := service.PreviewDriverPackage("rtl8821cu-dkms", "8821cu", "install")
+	if err != nil || plan.RequestID == "" || client.request.Operation != security.Install || !reflect.DeepEqual(client.request.DriverModules, []string{"8821cu"}) {
+		t.Fatalf("request=%#v plan=%#v err=%v", client.request, plan, err)
+	}
+}
+
 func TestPackageTransactionServicePlansMaintenanceOperation(t *testing.T) {
 	client := &transactionClientStub{plan: transactions.Plan{ExpiresAt: time.Unix(100, 0)}}
 	service := NewPackageTransactionService(client, &transactionRunnerStub{})

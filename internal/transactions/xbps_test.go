@@ -88,6 +88,32 @@ func TestDriverRemovalRejectsPackageOwningLoadedModule(t *testing.T) {
 	}
 }
 
+type installedDriverRunner struct{ dkmsStatus string }
+
+func (r installedDriverRunner) Run(_ context.Context, name string, args ...string) (runner.Result, error) {
+	switch {
+	case name == xbpsQuery && reflect.DeepEqual(args, []string{"-f", "rtl8821cu-dkms"}):
+		return runner.Result{Stdout: []byte("/usr/src/rtl8821cu-5.12/dkms.conf\n")}, nil
+	case name == "/usr/bin/dkms" && reflect.DeepEqual(args, []string{"status"}):
+		return runner.Result{Stdout: []byte(r.dkmsStatus)}, nil
+	case name == "/usr/bin/modinfo" && reflect.DeepEqual(args, []string{"-F", "filename", "8821cu"}):
+		return runner.Result{Stdout: []byte("/usr/lib/modules/6.12/updates/dkms/8821cu.ko.zst\n")}, nil
+	default:
+		return runner.Result{}, errors.New("unexpected command")
+	}
+}
+
+func TestVerifyInstalledDriverRequiresDKMSBuildAndResolvableModule(t *testing.T) {
+	err := verifyInstalledDriverPackages(context.Background(), installedDriverRunner{dkmsStatus: "rtl8821cu/5.12, 6.12, x86_64: installed\n"}, []string{"rtl8821cu-dkms"}, []string{"8821cu"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = verifyInstalledDriverPackages(context.Background(), installedDriverRunner{dkmsStatus: "rtl8821cu/5.12, 6.12, x86_64: built\n"}, []string{"rtl8821cu-dkms"}, []string{"8821cu"})
+	if err == nil || !strings.Contains(err.Error(), "no installed DKMS build") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func (r *downgradeRunner) Run(_ context.Context, name string, args ...string) (runner.Result, error) {
 	r.calls = append(r.calls, name+" "+strings.Join(args, " "))
 	switch name {

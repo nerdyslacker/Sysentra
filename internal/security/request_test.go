@@ -23,6 +23,17 @@ func TestValidatePackageRequestAcceptsDriverRemoval(t *testing.T) {
 	}
 }
 
+func TestValidatePackageRequestAcceptsDriverInstallEvidence(t *testing.T) {
+	request := PackageRequest{Version: APIVersion, RequestID: "request-1234", Operation: Install, Packages: []string{"rtl8821cu-dkms"}, DriverModules: []string{"8821cu"}}
+	if err := request.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	request.Packages = append(request.Packages, "unrelated")
+	if err := request.Validate(); err == nil {
+		t.Fatal("driver install accepted mismatched package and module evidence")
+	}
+}
+
 func TestValidatePackageRequestAcceptsReconfigure(t *testing.T) {
 	request := PackageRequest{Version: APIVersion, RequestID: "request-1234", Operation: Reconfigure, Packages: []string{"linux7.3"}}
 	if err := request.Validate(); err != nil {

@@ -134,7 +134,8 @@ test('keeps package search input responsive and exposes gated detail actions', (
   assert.doesNotMatch(app, />Active modules</);
   assert.match(app, /PreviewDriverRemoval\(packageName, module\)/);
   assert.match(app, /if \(action === 'remove' && candidate\.module\)/);
-  assert.match(app, /openNamedPackageTransaction\([^;]*\[candidate\.package\], action\)/s);
+  assert.match(app, /PreviewDriverPackage\(packageNames\[0\], driverModule, action\)/);
+  assert.match(app, /openNamedPackageTransaction\([^;]*\[candidate\.package\], action, driverModule\)/s);
   assert.match(app, /ChangeTurnstileReady\(operation, names\)/);
   assert.match(app, /UpdateTurnstileEnvironment\(values\)/);
   assert.match(app, />Boot images <span/);

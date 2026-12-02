@@ -29,6 +29,8 @@ const (
 	xbpsQuery       = "/usr/bin/xbps-query"
 	xbpsReconfigure = "/usr/bin/xbps-reconfigure"
 	xbpsRindex      = "/usr/bin/xbps-rindex"
+	dkms            = "/usr/bin/dkms"
+	modinfo         = "/usr/bin/modinfo"
 	vkpurge         = "/usr/bin/vkpurge"
 	xbpsCache       = "/var/cache/xbps"
 )
@@ -116,7 +118,44 @@ func (e *XBPSExecutor) commit(ctx context.Context, plan Plan, output func(string
 	if err := verifyPackageResult(ctx, e.runner, plan); err != nil {
 		return Result{}, fmt.Errorf("verify %s: %w", plan.Request.Operation, err)
 	}
+	if len(plan.Request.DriverModules) != 0 && (plan.Request.Operation == security.Install || plan.Request.Operation == security.Update) {
+		if err := verifyInstalledDriverPackages(ctx, e.runner, plan.Request.Packages, plan.Request.DriverModules); err != nil {
+			return Result{}, fmt.Errorf("verify driver modules: %w", err)
+		}
+	}
 	return Result{RequestID: plan.Request.RequestID, Operation: plan.Request.Operation, Diagnostics: boundedLines(commandResult.Stdout, commandResult.Stderr)}, nil
+}
+
+func verifyInstalledDriverPackages(ctx context.Context, commandRunner runner.Runner, packages, modules []string) error {
+	status, err := commandRunner.Run(ctx, dkms, "status")
+	if err != nil {
+		return fmt.Errorf("read DKMS status: %w", err)
+	}
+	for index, packageName := range packages {
+		files, err := commandRunner.Run(ctx, xbpsQuery, "-f", packageName)
+		if err != nil {
+			return fmt.Errorf("query files for %s: %w", packageName, err)
+		}
+		if !strings.Contains(string(files.Stdout), "/usr/src/") || !strings.Contains(string(files.Stdout), "/dkms.conf") {
+			return fmt.Errorf("package %s does not contain DKMS source evidence", packageName)
+		}
+		project := strings.TrimSuffix(packageName, "-dkms") + "/"
+		installed := false
+		for _, line := range strings.Split(string(status.Stdout), "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), project) && strings.Contains(line, ": installed") {
+				installed = true
+				break
+			}
+		}
+		if !installed {
+			return fmt.Errorf("package %s has no installed DKMS build", packageName)
+		}
+		result, err := commandRunner.Run(ctx, modinfo, "-F", "filename", modules[index])
+		if err != nil || strings.TrimSpace(string(result.Stdout)) == "" {
+			return fmt.Errorf("module %s is not available for the running kernel", modules[index])
+		}
+	}
+	return nil
 }
 
 func (e *XBPSExecutor) commitDowngrade(ctx context.Context, plan Plan, output func(string)) (Result, error) {
