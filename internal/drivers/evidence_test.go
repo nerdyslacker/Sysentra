@@ -67,6 +67,47 @@ func TestDoesNotOfferUnmodelledDriverSwitch(t *testing.T) {
 	}
 }
 
+func TestRecommendsVerifiedVoidDKMSAlternativeForUnboundDevice(t *testing.T) {
+	rules, err := parseRules("USB\t0BDA:C811\trtw88_8821cu\tlinux-firmware-network\tRealtek RTL8821CU USB Wi-Fi\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := evidenceRunner{
+		"xbps-query -R -p pkgver linux-firmware-network": {Stdout: []byte("linux-firmware-network-20260101_1\n")},
+		"xbps-query -R -p pkgver rtl8821cu-dkms":         {Stdout: []byte("rtl8821cu-dkms-20210916+1_1\n")},
+	}
+	devices := []Device{{Bus: "USB", ID: "0BDA:C811", Category: "Wi-Fi"}}
+
+	enrichRecommendations(context.Background(), command, rules, devices)
+
+	if len(devices[0].Candidates) != 2 {
+		t.Fatalf("candidates = %#v", devices[0].Candidates)
+	}
+	candidate := devices[0].Candidates[1]
+	if candidate.Package != "rtl8821cu-dkms" || candidate.Module != "8821cu" || !candidate.CanInstall || candidate.Reason != "" {
+		t.Fatalf("DKMS candidate = %#v", candidate)
+	}
+}
+
+func TestBlocksDKMSAlternativeWhileAnotherDriverIsActive(t *testing.T) {
+	rules, err := parseRules("USB\t0BDA:C811\trtw88_8821cu\tlinux-firmware-network\tRealtek RTL8821CU USB Wi-Fi\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := evidenceRunner{
+		"xbps-query -R -p pkgver linux-firmware-network": {Stdout: []byte("linux-firmware-network-20260101_1\n")},
+		"xbps-query -R -p pkgver rtl8821cu-dkms":         {Stdout: []byte("rtl8821cu-dkms-20210916+1_1\n")},
+	}
+	devices := []Device{{Bus: "USB", ID: "0BDA:C811", Driver: "rtw88_8821cu", Category: "Wi-Fi"}}
+
+	enrichRecommendations(context.Background(), command, rules, devices)
+
+	candidate := devices[0].Candidates[1]
+	if candidate.CanInstall || candidate.Reason != "Another kernel driver is active; automatic switching is not supported" {
+		t.Fatalf("DKMS candidate = %#v", candidate)
+	}
+}
+
 func TestAddsVoidFirmwareForDetectedGPUVendor(t *testing.T) {
 	command := evidenceRunner{
 		"xbps-query -R -p pkgver linux-firmware-nvidia": {Stdout: []byte("linux-firmware-nvidia-20260810_1\n")},

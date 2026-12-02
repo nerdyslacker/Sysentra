@@ -33,6 +33,13 @@ type rule struct {
 	bus, id, module, packageName, description string
 }
 
+var dkmsAlternatives = map[string]struct{ module, packageName string }{
+	"rtw88_8812au": {"8812au", "rtl8812au-dkms"},
+	"rtw88_8821au": {"8821au", "rtl8821au-dkms"},
+	"rtw88_8821cu": {"8821cu", "rtl8821cu-dkms"},
+	"rtw88_8822bu": {"88x2bu", "rtl8822bu-dkms"},
+}
+
 func parseRules(input string) ([]rule, error) {
 	var rules []rule
 	scanner := bufio.NewScanner(strings.NewReader(input))
@@ -75,6 +82,27 @@ func enrichRecommendations(ctx context.Context, command runner.Runner, rules []r
 			devices[index].Candidates = append(devices[index].Candidates, Candidate{
 				Module: rule.module, Package: rule.packageName, Version: installedVersion, NewVersion: repositoryVersion, Description: rule.description,
 				Evidence: fmt.Sprintf("Exact %s ID %s; package found in an enabled XBPS repository", rule.bus, rule.id), Reason: reason,
+				Available: available, Installed: installed, Active: active,
+				CanInstall: available && !installed && reason == "", CanUpdate: installed && available && installedVersion != repositoryVersion, CanRemove: installed && !active,
+			})
+			alternative, ok := dkmsAlternatives[rule.module]
+			if !ok {
+				continue
+			}
+			installedVersion, installed = packageVersion(ctx, command, false, alternative.packageName)
+			repositoryVersion, available = packageVersion(ctx, command, true, alternative.packageName)
+			if !installed && !available {
+				continue
+			}
+			active = activeModules[alternative.module]
+			reason = ""
+			if devices[index].Driver != "" && !driverContains(devices[index].Driver, alternative.module) {
+				reason = "Another kernel driver is active; automatic switching is not supported"
+			}
+			devices[index].Candidates = append(devices[index].Candidates, Candidate{
+				Module: alternative.module, Package: alternative.packageName, Version: installedVersion, NewVersion: repositoryVersion,
+				Description: "Void DKMS alternative for " + rule.description,
+				Evidence:    fmt.Sprintf("Exact %s ID %s; DKMS package found in an enabled XBPS repository", rule.bus, rule.id), Reason: reason,
 				Available: available, Installed: installed, Active: active,
 				CanInstall: available && !installed && reason == "", CanUpdate: installed && available && installedVersion != repositoryVersion, CanRemove: installed && !active,
 			})
