@@ -137,9 +137,13 @@ func scanUSB(root string) []Device {
 		if name == "" {
 			name = "USB device"
 		}
-		drivers, aliases := usbInterfaceData(root, filepath.Base(path))
+		drivers, aliases, interfaceCategory := usbInterfaceData(root, filepath.Base(path))
+		category := nameCategory(name)
+		if category == "Other" && interfaceCategory != "" {
+			category = interfaceCategory
+		}
 		devices = append(devices, Device{
-			Category: nameCategory(name), Bus: "USB",
+			Category: category, Bus: "USB",
 			ID:   strings.ToUpper(strings.TrimSpace(string(vendor)) + ":" + strings.TrimSpace(string(product))),
 			Name: name, Driver: strings.Join(drivers, ", "), Modalias: strings.Join(aliases, "\n"), Evidence: "USB sysfs device and interface binding",
 		})
@@ -217,9 +221,9 @@ func scanVirtualGuest(ctx context.Context, command runner.Runner, root, serviceR
 	return nil
 }
 
-func usbInterfaceData(root, device string) ([]string, []string) {
+func usbInterfaceData(root, device string) ([]string, []string, string) {
 	interfaces, _ := filepath.Glob(filepath.Join(root, "bus", "usb", "devices", device+":*"))
-	driverSet, aliasSet := map[string]bool{}, map[string]bool{}
+	driverSet, aliasSet, classSet := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, intf := range interfaces {
 		if target, err := filepath.EvalSymlinks(filepath.Join(intf, "driver")); err == nil {
 			driverSet[filepath.Base(target)] = true
@@ -227,11 +231,17 @@ func usbInterfaceData(root, device string) ([]string, []string) {
 		if alias := readTrimmed(filepath.Join(intf, "modalias")); alias != "" {
 			aliasSet[alias] = true
 		}
+		classSet[strings.ToLower(readTrimmed(filepath.Join(intf, "bInterfaceClass")))] = true
 	}
 	drivers, aliases := mapKeys(driverSet), mapKeys(aliasSet)
 	sort.Strings(drivers)
 	sort.Strings(aliases)
-	return drivers, aliases
+	for _, class := range []struct{ code, category string }{{"07", "Printers"}, {"0e", "Webcam"}, {"01", "Audio"}, {"e0", "Bluetooth"}} {
+		if classSet[class.code] {
+			return drivers, aliases, class.category
+		}
+	}
+	return drivers, aliases, ""
 }
 
 func readTrimmed(path string) string {

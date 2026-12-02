@@ -52,6 +52,33 @@ func TestScansUSBDevicesWithBoundInterfaceDrivers(t *testing.T) {
 	}
 }
 
+func TestScansUSBCategoryFromInterfaceClass(t *testing.T) {
+	root := t.TempDir()
+	device := filepath.Join(root, "bus", "usb", "devices", "1-2")
+	intf := filepath.Join(root, "bus", "usb", "devices", "1-2:1.0")
+	for _, path := range []string{device, intf} {
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, value := range map[string]string{
+		filepath.Join(device, "idVendor"):      "04f9\n",
+		filepath.Join(device, "idProduct"):     "0001\n",
+		filepath.Join(device, "product"):       "USB device\n",
+		filepath.Join(device, "bDeviceClass"):  "00\n",
+		filepath.Join(intf, "bInterfaceClass"): "07\n",
+	} {
+		if err := os.WriteFile(path, []byte(value), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	devices := scanUSB(root)
+	if len(devices) != 1 || devices[0].Category != "Printers" {
+		t.Fatalf("devices = %#v", devices)
+	}
+}
+
 func TestScansSDIODevicesWithBoundDriver(t *testing.T) {
 	root := t.TempDir()
 	device := filepath.Join(root, "bus", "sdio", "devices", "mmc1:0001:1")
