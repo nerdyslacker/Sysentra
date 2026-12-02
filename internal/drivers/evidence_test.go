@@ -54,6 +54,26 @@ func TestActiveDriverPackageCannotBeRemoved(t *testing.T) {
 	}
 }
 
+func TestLoadedUnboundDriverPackageCannotBeRemoved(t *testing.T) {
+	rules, err := parseRules("USB\t0BDA:C811\t8821cu\trtl8821cu-dkms\tRealtek RTL8821CU USB Wi-Fi driver\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := evidenceRunner{
+		"lsmod":                                  {Stdout: []byte("Module Size Used by\n8821cu 123 0\n")},
+		"xbps-query -p pkgver rtl8821cu-dkms":    {Stdout: []byte("rtl8821cu-dkms-20210916+1_1\n")},
+		"xbps-query -R -p pkgver rtl8821cu-dkms": {Stdout: []byte("rtl8821cu-dkms-20210916+1_1\n")},
+	}
+	devices := []Device{{Bus: "USB", ID: "0BDA:C811", Category: "Wi-Fi"}}
+
+	enrichRecommendations(context.Background(), command, rules, devices)
+
+	candidate := devices[0].Candidates[0]
+	if !candidate.Active || candidate.CanRemove {
+		t.Fatalf("candidate = %#v", candidate)
+	}
+}
+
 func TestSharedFirmwarePackageCannotBeRemovedWhenDeviceIsUnbound(t *testing.T) {
 	rules, err := parseRules("USB\t0BDA:C811\trtw88_8821cu\tlinux-firmware-network\tRealtek RTL8821CU USB Wi-Fi\n")
 	if err != nil {

@@ -63,6 +63,14 @@ func parseRules(input string) ([]rule, error) {
 
 func enrichRecommendations(ctx context.Context, command runner.Runner, rules []rule, devices []Device) {
 	activeModules := map[string]bool{}
+	if result, err := command.Run(ctx, "lsmod"); err == nil {
+		for _, line := range strings.Split(string(result.Stdout), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) > 0 && fields[0] != "Module" {
+				activeModules[fields[0]] = true
+			}
+		}
+	}
 	for _, device := range devices {
 		for _, module := range strings.Split(device.Driver, ",") {
 			activeModules[strings.TrimSpace(module)] = true
