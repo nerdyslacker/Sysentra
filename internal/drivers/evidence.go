@@ -73,33 +73,34 @@ func enrichRecommendations(ctx context.Context, command runner.Runner, rules []r
 			if devices[index].Bus != rule.bus || devices[index].ID != rule.id {
 				continue
 			}
-			installedVersion, installed := packageVersion(ctx, command, false, rule.packageName)
-			repositoryVersion, available := packageVersion(ctx, command, true, rule.packageName)
-			if !installed && !available {
-				continue
+			if rule.packageName != "-" {
+				installedVersion, installed := packageVersion(ctx, command, false, rule.packageName)
+				repositoryVersion, available := packageVersion(ctx, command, true, rule.packageName)
+				if installed || available {
+					active := activeModules[rule.module]
+					reason := ""
+					if devices[index].Driver != "" && !driverContains(devices[index].Driver, rule.module) {
+						reason = "Another kernel driver is active; automatic switching is not supported"
+					}
+					devices[index].Candidates = append(devices[index].Candidates, Candidate{
+						Module: rule.module, Package: rule.packageName, Version: installedVersion, NewVersion: repositoryVersion, Description: rule.description,
+						Evidence: fmt.Sprintf("Exact %s ID %s; package found in an enabled XBPS repository", rule.bus, rule.id), Reason: reason,
+						Available: available, Installed: installed, Active: active,
+						CanInstall: available && !installed && reason == "", CanUpdate: installed && available && installedVersion != repositoryVersion, CanRemove: installed && !active && !strings.HasPrefix(rule.packageName, "linux-firmware-"),
+					})
+				}
 			}
-			active := activeModules[rule.module]
-			reason := ""
-			if devices[index].Driver != "" && !driverContains(devices[index].Driver, rule.module) {
-				reason = "Another kernel driver is active; automatic switching is not supported"
-			}
-			devices[index].Candidates = append(devices[index].Candidates, Candidate{
-				Module: rule.module, Package: rule.packageName, Version: installedVersion, NewVersion: repositoryVersion, Description: rule.description,
-				Evidence: fmt.Sprintf("Exact %s ID %s; package found in an enabled XBPS repository", rule.bus, rule.id), Reason: reason,
-				Available: available, Installed: installed, Active: active,
-				CanInstall: available && !installed && reason == "", CanUpdate: installed && available && installedVersion != repositoryVersion, CanRemove: installed && !active && !strings.HasPrefix(rule.packageName, "linux-firmware-"),
-			})
 			alternative, ok := dkmsAlternatives[rule.module]
 			if !ok {
 				continue
 			}
-			installedVersion, installed = packageVersion(ctx, command, false, alternative.packageName)
-			repositoryVersion, available = packageVersion(ctx, command, true, alternative.packageName)
+			installedVersion, installed := packageVersion(ctx, command, false, alternative.packageName)
+			repositoryVersion, available := packageVersion(ctx, command, true, alternative.packageName)
 			if !installed && !available {
 				continue
 			}
-			active = activeModules[alternative.module]
-			reason = ""
+			active := activeModules[alternative.module]
+			reason := ""
 			if devices[index].Driver != "" && !driverContains(devices[index].Driver, alternative.module) {
 				reason = "Another kernel driver is active; automatic switching is not supported"
 			}
