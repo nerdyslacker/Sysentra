@@ -113,8 +113,60 @@ func TestDiscoversQEMUGuestToolsFromDMIAndEnabledRepository(t *testing.T) {
 		"xbps-query -R -p pkgver qemu-ga": {Stdout: []byte("qemu-ga-11.1.3_2\n")},
 	}
 
-	devices := scanVirtualGuest(context.Background(), command, root)
+	devices := scanVirtualGuest(context.Background(), command, root, filepath.Join(root, "var", "service"))
 	if len(devices) != 1 || devices[0].Bus != "Virtual" || devices[0].ID != "qemu" || devices[0].Name != "QEMU/KVM guest" || len(devices[0].Candidates) != 1 || devices[0].Candidates[0].Package != "qemu-ga" || devices[0].Candidates[0].Module != "" || !devices[0].Candidates[0].CanInstall {
 		t.Fatalf("devices = %#v", devices)
+	}
+}
+
+func TestReportsInstalledGuestServiceState(t *testing.T) {
+	root := t.TempDir()
+	dmi := filepath.Join(root, "class", "dmi", "id")
+	serviceRoot := filepath.Join(root, "var", "service")
+	if err := os.MkdirAll(dmi, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(serviceRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dmi, "sys_vendor"), []byte("QEMU\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	command := evidenceRunner{
+		"xbps-query -p pkgver qemu-ga": {Stdout: []byte("qemu-ga-11.1.3_2\n")},
+	}
+
+	devices := scanVirtualGuest(context.Background(), command, root, serviceRoot)
+
+	candidate := devices[0].Candidates[0]
+	if candidate.Service != "qemu-ga" || candidate.ServiceEnabled || candidate.ServiceRunning || !candidate.CanEnable {
+		t.Fatalf("candidate = %#v", candidate)
+	}
+}
+
+func TestReportsRunningGuestService(t *testing.T) {
+	root := t.TempDir()
+	dmi := filepath.Join(root, "class", "dmi", "id")
+	serviceRoot := filepath.Join(root, "var", "service")
+	service := filepath.Join(serviceRoot, "qemu-ga")
+	if err := os.MkdirAll(dmi, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(service, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dmi, "sys_vendor"), []byte("QEMU\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	command := evidenceRunner{
+		"xbps-query -p pkgver qemu-ga": {Stdout: []byte("qemu-ga-11.1.3_2\n")},
+		"sv status " + service:         {Stdout: []byte("run: qemu-ga: (pid 123) 10s\n")},
+	}
+
+	devices := scanVirtualGuest(context.Background(), command, root, serviceRoot)
+
+	candidate := devices[0].Candidates[0]
+	if !candidate.ServiceEnabled || !candidate.ServiceRunning || candidate.CanEnable || devices[0].Status() != "Guest tools running" {
+		t.Fatalf("device = %#v", devices[0])
 	}
 }

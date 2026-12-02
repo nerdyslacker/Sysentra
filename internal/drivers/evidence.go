@@ -14,19 +14,23 @@ import (
 var defaultRules string
 
 type Candidate struct {
-	Module      string
-	Package     string
-	Version     string
-	NewVersion  string
-	Description string
-	Evidence    string
-	Reason      string
-	Available   bool
-	Installed   bool
-	Active      bool
-	CanInstall  bool
-	CanUpdate   bool
-	CanRemove   bool
+	Module         string
+	Package        string
+	Version        string
+	NewVersion     string
+	Description    string
+	Evidence       string
+	Reason         string
+	Available      bool
+	Installed      bool
+	Active         bool
+	CanInstall     bool
+	CanUpdate      bool
+	CanRemove      bool
+	Service        string
+	ServiceEnabled bool
+	ServiceRunning bool
+	CanEnable      bool
 }
 
 type rule struct {

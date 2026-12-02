@@ -59,7 +59,7 @@ func (i *Inventory) List(ctx context.Context) (Catalog, error) {
 	}
 	catalog.Devices = append(catalog.Devices, usb...)
 	catalog.Devices = append(catalog.Devices, scanSDIO("/sys")...)
-	catalog.Devices = append(catalog.Devices, scanVirtualGuest(ctx, i.runner, "/sys")...)
+	catalog.Devices = append(catalog.Devices, scanVirtualGuest(ctx, i.runner, "/sys", "/var/service")...)
 	rules, err := parseRules(defaultRules)
 	if err != nil {
 		catalog.Warnings = append(catalog.Warnings, "Driver evidence database could not be read")
@@ -181,16 +181,16 @@ func sdioID(value string) (string, bool) {
 	return strings.ToUpper(value), true
 }
 
-func scanVirtualGuest(ctx context.Context, command runner.Runner, root string) []Device {
+func scanVirtualGuest(ctx context.Context, command runner.Runner, root, serviceRoot string) []Device {
 	vendor := strings.ToLower(readTrimmed(filepath.Join(root, "class", "dmi", "id", "sys_vendor")))
 	product := strings.ToLower(readTrimmed(filepath.Join(root, "class", "dmi", "id", "product_name")))
 	identity := vendor + " " + product
-	guests := []struct{ term, id, name, packageName string }{
-		{"vmware", "vmware", "VMware guest", "open-vm-tools"},
-		{"virtualbox", "virtualbox", "VirtualBox guest", "virtualbox-ose-guest"},
-		{"innotek", "virtualbox", "VirtualBox guest", "virtualbox-ose-guest"},
-		{"qemu", "qemu", "QEMU/KVM guest", "qemu-ga"},
-		{"kvm", "qemu", "QEMU/KVM guest", "qemu-ga"},
+	guests := []struct{ term, id, name, packageName, service string }{
+		{"vmware", "vmware", "VMware guest", "open-vm-tools", "vmtoolsd"},
+		{"virtualbox", "virtualbox", "VirtualBox guest", "virtualbox-ose-guest", "vboxservice"},
+		{"innotek", "virtualbox", "VirtualBox guest", "virtualbox-ose-guest", "vboxservice"},
+		{"qemu", "qemu", "QEMU/KVM guest", "qemu-ga", "qemu-ga"},
+		{"kvm", "qemu", "QEMU/KVM guest", "qemu-ga", "qemu-ga"},
 	}
 	for _, guest := range guests {
 		if !strings.Contains(identity, guest.term) {
@@ -202,7 +202,16 @@ func scanVirtualGuest(ctx context.Context, command runner.Runner, root string) [
 			return nil
 		}
 		evidence := "DMI identifies a " + guest.name
-		candidate := Candidate{Package: guest.packageName, Version: installedVersion, NewVersion: repositoryVersion, Description: guest.name + " integration tools", Evidence: evidence, Available: available, Installed: installed, CanInstall: available && !installed, CanUpdate: installed && available && installedVersion != repositoryVersion, CanRemove: installed}
+		servicePath := filepath.Join(serviceRoot, guest.service)
+		_, serviceErr := os.Stat(servicePath)
+		serviceEnabled := serviceErr == nil
+		serviceRunning := false
+		if serviceEnabled {
+			if result, err := command.Run(ctx, "sv", "status", servicePath); err == nil {
+				serviceRunning = strings.HasPrefix(strings.TrimSpace(string(result.Stdout)), "run:")
+			}
+		}
+		candidate := Candidate{Package: guest.packageName, Version: installedVersion, NewVersion: repositoryVersion, Description: guest.name + " integration tools", Evidence: evidence, Available: available, Installed: installed, CanInstall: available && !installed, CanUpdate: installed && available && installedVersion != repositoryVersion, CanRemove: installed, Service: guest.service, ServiceEnabled: serviceEnabled, ServiceRunning: serviceRunning, CanEnable: installed && !serviceEnabled}
 		return []Device{{Category: "Other", Bus: "Virtual", ID: guest.id, Name: guest.name, Evidence: evidence, Candidates: []Candidate{candidate}}}
 	}
 	return nil
@@ -366,6 +375,12 @@ func nameCategory(name string) string {
 func (d Device) Status() string {
 	if d.Bus == "Virtual" {
 		for _, candidate := range d.Candidates {
+			if candidate.ServiceRunning {
+				return "Guest tools running"
+			}
+			if candidate.ServiceEnabled {
+				return "Guest tools enabled"
+			}
 			if candidate.Installed {
 				return "Guest tools installed"
 			}
