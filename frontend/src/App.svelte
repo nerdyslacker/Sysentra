@@ -17,6 +17,7 @@
   import PackageDetailsSidebar from './components/PackageDetailsSidebar.svelte';
   import NavigationIcon from './components/NavigationIcon.svelte';
   import ServiceDetailsSidebar from './components/ServiceDetailsSidebar.svelte';
+  import { matchesDriverCategory } from './lib/driver-filter.js';
   import { updatePackageAfterTransaction } from './lib/package-list.js';
   import { isTransactionMinimizable, minimizedStatusFor } from './lib/transaction-minimize.js';
 
@@ -256,7 +257,7 @@
   $: filteredMirrors = mirrors.filter((item) => (!mirrorTier || item.tier === mirrorTier) && (mirrorRegion === 'All' || item.region === mirrorRegion) && [item.url, item.region, item.location, item.status].some((value) => value.toLowerCase().includes(normalizedQuery)));
   $: filteredFirmwareDevices = firmwareDevices.filter((item) => [item.name, item.vendor, item.summary, item.version, item.newVersion, item.id].some((value) => value.toLowerCase().includes(normalizedQuery)));
   $: filteredFirewallRules = (firewall?.rules ?? []).filter((item) => [item.target, item.action, item.source].some((value) => value.toLowerCase().includes(normalizedQuery)));
-  $: filteredDriverDevices = driverDevices.filter((item) => (driverCategory === 'All' || (driverCategory === 'Active' ? Boolean(item.driver) : item.category === driverCategory)) && [item.category, item.bus, item.id, item.name, item.driver, item.status, item.evidence].some((value) => value.toLowerCase().includes(normalizedQuery)));
+  $: filteredDriverDevices = driverDevices.filter((item) => matchesDriverCategory(item, driverCategory) && [item.category, item.bus, item.id, item.name, item.driver, item.status, item.evidence].some((value) => value.toLowerCase().includes(normalizedQuery)));
   $: filteredSambaShares = (sambaServer?.shares ?? []).filter((item) => [item.name, item.path, item.comment, item.validUsers, item.writeList, item.readList, item.readOnly ? 'read only' : 'writable', item.guestOK ? 'guest' : 'authenticated'].some((value) => value.toLowerCase().includes(normalizedQuery)));
   $: filteredNFSMounts = nfsMounts.filter((item) => [item.source, item.target, item.type, item.options, item.mounted ? 'mounted' : 'unmounted'].some((value) => value.toLowerCase().includes(normalizedQuery)));
   $: filteredUsers = users.filter((item) => [item.name, item.home, item.shell, String(item.uid), ...item.groups].some((value) => value.toLowerCase().includes(normalizedQuery)));

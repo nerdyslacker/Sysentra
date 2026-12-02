@@ -130,7 +130,7 @@ test('keeps package search input responsive and exposes gated detail actions', (
   assert.match(app, /candidate\.canRemove/);
   assert.match(app, /candidate\.evidence/);
   assert.match(app, /const driverCategories = \['All', 'Active',/);
-  assert.match(app, /driverCategory === 'Active' \? Boolean\(item\.driver\)/);
+  assert.match(app, /matchesDriverCategory\(item, driverCategory\)/);
   assert.doesNotMatch(app, />Active modules</);
   assert.match(app, /PreviewDriverRemoval\(packageName, module\)/);
   assert.match(app, /if \(action === 'remove' && candidate\.module\)/);
