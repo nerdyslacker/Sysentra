@@ -31,6 +31,7 @@ const (
 	xbpsReconfigure = "/usr/bin/xbps-reconfigure"
 	xbpsRindex      = "/usr/bin/xbps-rindex"
 	dkms            = "/usr/bin/dkms"
+	lsinitrd        = "/usr/bin/lsinitrd"
 	modinfo         = "/usr/bin/modinfo"
 	vkpurge         = "/usr/bin/vkpurge"
 	xbpsCache       = "/var/cache/xbps"
@@ -121,14 +122,14 @@ func (e *XBPSExecutor) commit(ctx context.Context, plan Plan, output func(string
 		return Result{}, fmt.Errorf("verify %s: %w", plan.Request.Operation, err)
 	}
 	if len(plan.Request.DriverModules) != 0 && (plan.Request.Operation == security.Install || plan.Request.Operation == security.Update) {
-		if err := verifyInstalledDriverPackages(ctx, e.runner, plan.Request.Packages, plan.Request.DriverModules, installedModuleKernelVersions(e.modulesRoot)); err != nil {
+		if err := verifyInstalledDriverPackages(ctx, e.runner, plan.Request.Packages, plan.Request.DriverModules, installedModuleKernelVersions(e.modulesRoot), requiredDracutModules("/etc/dracut.conf", "/etc/dracut.conf.d")); err != nil {
 			return Result{}, fmt.Errorf("verify driver modules: %w", err)
 		}
 	}
 	return Result{RequestID: plan.Request.RequestID, Operation: plan.Request.Operation, Diagnostics: boundedLines(commandResult.Stdout, commandResult.Stderr)}, nil
 }
 
-func verifyInstalledDriverPackages(ctx context.Context, commandRunner runner.Runner, packages, modules, kernels []string) error {
+func verifyInstalledDriverPackages(ctx context.Context, commandRunner runner.Runner, packages, modules, kernels []string, initramfsModules map[string]bool) error {
 	if len(kernels) == 0 {
 		return errors.New("no installed kernels found")
 	}
@@ -161,9 +162,75 @@ func verifyInstalledDriverPackages(ctx context.Context, commandRunner runner.Run
 			if err != nil || strings.TrimSpace(string(result.Stdout)) == "" {
 				return fmt.Errorf("module %s is not available for kernel %s", modules[index], kernel)
 			}
+			if initramfsModules[normalizeModuleName(modules[index])] {
+				image, err := commandRunner.Run(ctx, lsinitrd, "-k", kernel)
+				if err != nil {
+					return fmt.Errorf("inspect initramfs for kernel %s: %w", kernel, err)
+				}
+				if !initramfsContainsModule(image.Stdout, modules[index]) {
+					return fmt.Errorf("module %s is missing from initramfs for kernel %s", modules[index], kernel)
+				}
+			}
 		}
 	}
 	return nil
+}
+
+func requiredDracutModules(mainPath, configDir string) map[string]bool {
+	paths := []string{mainPath}
+	configs, _ := filepath.Glob(filepath.Join(configDir, "*.conf"))
+	paths = append(paths, configs...)
+	values := map[string]map[string]bool{"add_drivers": {}, "force_drivers": {}}
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		for _, raw := range strings.Split(string(data), "\n") {
+			line := strings.TrimSpace(strings.SplitN(raw, "#", 2)[0])
+			separator := strings.IndexByte(line, '=')
+			if separator < 0 {
+				continue
+			}
+			left := strings.TrimSpace(line[:separator])
+			appendValue := strings.HasSuffix(left, "+")
+			name := strings.TrimSpace(strings.TrimSuffix(left, "+"))
+			modules, ok := values[name]
+			if !ok {
+				continue
+			}
+			if !appendValue {
+				modules = map[string]bool{}
+				values[name] = modules
+			}
+			value := strings.Trim(strings.TrimSpace(line[separator+1:]), "\"'")
+			for _, module := range strings.Fields(value) {
+				modules[normalizeModuleName(module)] = true
+			}
+		}
+	}
+	required := map[string]bool{}
+	for _, modules := range values {
+		for module := range modules {
+			required[module] = true
+		}
+	}
+	return required
+}
+
+func initramfsContainsModule(output []byte, module string) bool {
+	wanted := normalizeModuleName(module)
+	for _, field := range strings.Fields(string(output)) {
+		name := filepath.Base(field)
+		if suffix := strings.Index(name, ".ko"); suffix > 0 && normalizeModuleName(name[:suffix]) == wanted {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeModuleName(module string) string {
+	return strings.ReplaceAll(module, "-", "_")
 }
 
 func installedModuleKernelVersions(root string) []string {

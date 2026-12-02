@@ -88,7 +88,10 @@ func TestDriverRemovalRejectsPackageOwningLoadedModule(t *testing.T) {
 	}
 }
 
-type installedDriverRunner struct{ dkmsStatus string }
+type installedDriverRunner struct {
+	dkmsStatus string
+	initramfs  string
+}
 
 func (r installedDriverRunner) Run(_ context.Context, name string, args ...string) (runner.Result, error) {
 	switch {
@@ -98,19 +101,53 @@ func (r installedDriverRunner) Run(_ context.Context, name string, args ...strin
 		return runner.Result{Stdout: []byte(r.dkmsStatus)}, nil
 	case name == "/usr/bin/modinfo" && len(args) == 5 && args[0] == "-k" && args[2] == "-F" && args[3] == "filename" && args[4] == "8821cu":
 		return runner.Result{Stdout: []byte("/usr/lib/modules/" + args[1] + "/updates/dkms/8821cu.ko.zst\n")}, nil
+	case name == "/usr/bin/lsinitrd" && reflect.DeepEqual(args, []string{"-k", "6.12"}):
+		return runner.Result{Stdout: []byte(r.initramfs)}, nil
 	default:
 		return runner.Result{}, errors.New("unexpected command")
 	}
 }
 
 func TestVerifyInstalledDriverRequiresDKMSBuildAndResolvableModule(t *testing.T) {
-	err := verifyInstalledDriverPackages(context.Background(), installedDriverRunner{dkmsStatus: "rtl8821cu/5.12, 6.12, x86_64: installed\nrtl8821cu/5.12, 6.6, x86_64: installed\n"}, []string{"rtl8821cu-dkms"}, []string{"8821cu"}, []string{"6.6", "6.12"})
+	err := verifyInstalledDriverPackages(context.Background(), installedDriverRunner{dkmsStatus: "rtl8821cu/5.12, 6.12, x86_64: installed\nrtl8821cu/5.12, 6.6, x86_64: installed\n"}, []string{"rtl8821cu-dkms"}, []string{"8821cu"}, []string{"6.6", "6.12"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = verifyInstalledDriverPackages(context.Background(), installedDriverRunner{dkmsStatus: "rtl8821cu/5.12, 6.12, x86_64: installed\nrtl8821cu/5.12, 6.6, x86_64: built\n"}, []string{"rtl8821cu-dkms"}, []string{"8821cu"}, []string{"6.6", "6.12"})
+	err = verifyInstalledDriverPackages(context.Background(), installedDriverRunner{dkmsStatus: "rtl8821cu/5.12, 6.12, x86_64: installed\nrtl8821cu/5.12, 6.6, x86_64: built\n"}, []string{"rtl8821cu-dkms"}, []string{"8821cu"}, []string{"6.6", "6.12"}, nil)
 	if err == nil || !strings.Contains(err.Error(), "kernel 6.6") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestVerifyRequiredDriverInInitramfs(t *testing.T) {
+	runner := installedDriverRunner{dkmsStatus: "rtl8821cu/5.12, 6.12, x86_64: installed\n", initramfs: "-rw-r--r-- 1 root root 1 usr/lib/modules/6.12/8821cu.ko.zst\n"}
+	if err := verifyInstalledDriverPackages(context.Background(), runner, []string{"rtl8821cu-dkms"}, []string{"8821cu"}, []string{"6.12"}, map[string]bool{"8821cu": true}); err != nil {
+		t.Fatal(err)
+	}
+	runner.initramfs = ""
+	if err := verifyInstalledDriverPackages(context.Background(), runner, []string{"rtl8821cu-dkms"}, []string{"8821cu"}, []string{"6.12"}, map[string]bool{"8821cu": true}); err == nil || !strings.Contains(err.Error(), "initramfs") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRequiredDracutModulesReadsAssignmentsAndAppends(t *testing.T) {
+	root := t.TempDir()
+	main := filepath.Join(root, "dracut.conf")
+	dir := filepath.Join(root, "dracut.conf.d")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(main, []byte("add_drivers=\"i915\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "20-driver.conf"), []byte("add_drivers+=\" 8821cu \"\nforce_drivers='nvme'\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	modules := requiredDracutModules(main, dir)
+	for _, module := range []string{"i915", "8821cu", "nvme"} {
+		if !modules[module] {
+			t.Fatalf("modules = %#v", modules)
+		}
 	}
 }
 
