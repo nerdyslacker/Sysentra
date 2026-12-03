@@ -21,6 +21,25 @@ func TestCategorizesUSBPeripherals(t *testing.T) {
 	}
 }
 
+func TestParsesDriverlessNetworkPrintersAndScanners(t *testing.T) {
+	output := []byte("=;eth0;IPv4;Office\\032Printer;_ipp._tcp;local;printer.local;192.0.2.10;631;rp=ipp/print\n" +
+		"=;eth0;IPv4;Office\\032Printer;_ipps._tcp;local;printer.local;192.0.2.10;443;rp=ipp/print\n" +
+		"=;eth0;IPv4;Desk\\032Scanner;_uscan._tcp;local;scanner.local;192.0.2.11;8080;rs=eSCL\n" +
+		"+;eth0;IPv4;Unresolved;_ipp._tcp;local\n")
+
+	devices := parseNetworkPeripherals(output)
+
+	if len(devices) != 2 {
+		t.Fatalf("devices = %#v", devices)
+	}
+	if devices[0].Category != "Printers" || devices[0].Name != "Office Printer" || devices[0].Bus != "Network" || devices[0].ID != "192.0.2.10:631" || devices[0].Status() != "Network device" {
+		t.Fatalf("printer = %#v", devices[0])
+	}
+	if devices[1].Category != "Scanners" || devices[1].Name != "Desk Scanner" || devices[1].ID != "192.0.2.11:8080" {
+		t.Fatalf("scanner = %#v", devices[1])
+	}
+}
+
 func TestScansUSBDevicesWithBoundInterfaceDrivers(t *testing.T) {
 	root := t.TempDir()
 	device := filepath.Join(root, "bus", "usb", "devices", "1-2")

@@ -59,6 +59,9 @@ func (i *Inventory) List(ctx context.Context) (Catalog, error) {
 	}
 	catalog.Devices = append(catalog.Devices, usb...)
 	catalog.Devices = append(catalog.Devices, scanSDIO("/sys")...)
+	if result, err := i.runner.Run(ctx, "avahi-browse", "--all", "--resolve", "--parsable", "--terminate"); err == nil {
+		catalog.Devices = append(catalog.Devices, parseNetworkPeripherals(result.Stdout)...)
+	}
 	catalog.Devices = append(catalog.Devices, scanVirtualGuest(ctx, i.runner, "/sys", "/var/service")...)
 	rules, err := parseRules(defaultRules)
 	if err != nil {
@@ -121,6 +124,57 @@ func parseUSB(output []byte) []Device {
 		devices = append(devices, Device{Category: nameCategory(name), Bus: "USB", ID: strings.ToUpper(fields[0]), Name: name, Evidence: "USB device description"})
 	}
 	return devices
+}
+
+func parseNetworkPeripherals(output []byte) []Device {
+	devices := make([]Device, 0)
+	seen := map[string]bool{}
+	scanner := bufio.NewScanner(strings.NewReader(string(output)))
+	for scanner.Scan() {
+		fields := strings.Split(scanner.Text(), ";")
+		if len(fields) < 9 || fields[0] != "=" {
+			continue
+		}
+		service := strings.ToLower(fields[4])
+		category := ""
+		switch service {
+		case "_ipp._tcp", "_ipps._tcp", "_printer._tcp":
+			category = "Printers"
+		case "_scanner._tcp", "_uscan._tcp":
+			category = "Scanners"
+		default:
+			continue
+		}
+		name, host := unescapeAvahi(fields[3]), strings.ToLower(unescapeAvahi(fields[6]))
+		key := category + "\x00" + host
+		if name == "" || host == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		devices = append(devices, Device{
+			Category: category, Bus: "Network", ID: unescapeAvahi(fields[7]) + ":" + fields[8], Name: name,
+			Evidence: "Avahi " + service + " service on " + host,
+		})
+		if len(devices) == 128 {
+			break
+		}
+	}
+	return devices
+}
+
+func unescapeAvahi(value string) string {
+	var result strings.Builder
+	for index := 0; index < len(value); index++ {
+		if value[index] == '\\' && index+3 < len(value) {
+			if code, err := strconv.ParseUint(value[index+1:index+4], 10, 8); err == nil {
+				result.WriteByte(byte(code))
+				index += 3
+				continue
+			}
+		}
+		result.WriteByte(value[index])
+	}
+	return result.String()
 }
 
 func scanUSB(root string) []Device {
@@ -400,6 +454,9 @@ func (d Device) Status() string {
 	}
 	if d.Driver != "" {
 		return "Driver active"
+	}
+	if d.Bus == "Network" {
+		return "Network device"
 	}
 	return "No bound driver"
 }

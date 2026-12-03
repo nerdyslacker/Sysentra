@@ -165,6 +165,9 @@ func enrichPeripheralSupport(ctx context.Context, command runner.Runner, devices
 			}
 		case "Scanners":
 			packages = append(packages, supportPackage{"sane", "SANE scanner support"})
+			if devices[index].Bus == "Network" {
+				packages = append(packages, supportPackage{"sane-airscan", "Driverless eSCL and WSD network scanner support"})
+			}
 		}
 		for _, support := range packages {
 			installedVersion, installed := packageVersion(ctx, command, false, support.name)

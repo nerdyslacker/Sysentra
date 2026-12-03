@@ -253,6 +253,20 @@ func TestAddsRepositoryVerifiedPrinterAndScannerSupport(t *testing.T) {
 	}
 }
 
+func TestAddsAirScanSupportForNetworkScanner(t *testing.T) {
+	command := evidenceRunner{
+		"xbps-query -R -p pkgver sane":         {Stdout: []byte("sane-1.4.0_1\n")},
+		"xbps-query -R -p pkgver sane-airscan": {Stdout: []byte("sane-airscan-0.99.35_1\n")},
+	}
+	devices := []Device{{Bus: "Network", ID: "192.0.2.11:8080", Category: "Scanners"}}
+
+	enrichPeripheralSupport(context.Background(), command, devices)
+
+	if len(devices[0].Candidates) != 2 || devices[0].Candidates[1].Package != "sane-airscan" || !devices[0].Candidates[1].CanInstall {
+		t.Fatalf("candidates = %#v", devices[0].Candidates)
+	}
+}
+
 func TestAddsIPPUSBOnlyForMatchingPrinterInterface(t *testing.T) {
 	command := evidenceRunner{
 		"xbps-query -R -p pkgver ipp-usb": {Stdout: []byte("ipp-usb-0.9.23_5\n")},
