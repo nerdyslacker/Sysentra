@@ -67,6 +67,7 @@ func (i *Inventory) List(ctx context.Context) (Catalog, error) {
 		enrichRecommendations(ctx, i.runner, rules, catalog.Devices)
 	}
 	enrichVendorFirmware(ctx, i.runner, catalog.Devices)
+	enrichPeripheralSupport(ctx, i.runner, catalog.Devices)
 	catalog.Modules = activeModules(catalog.Devices)
 	diagnostics, warnings := driverDiagnostics(ctx, i.runner)
 	catalog.Diagnostics = diagnostics

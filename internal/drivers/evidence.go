@@ -153,6 +153,30 @@ func enrichVendorFirmware(ctx context.Context, command runner.Runner, devices []
 	}
 }
 
+func enrichPeripheralSupport(ctx context.Context, command runner.Runner, devices []Device) {
+	for index := range devices {
+		packages := []struct{ name, description string }{}
+		switch devices[index].Category {
+		case "Printers":
+			packages = append(packages, struct{ name, description string }{"cups", "CUPS printing service"}, struct{ name, description string }{"cups-filters", "CUPS format conversion and driverless printing filters"})
+		case "Scanners":
+			packages = append(packages, struct{ name, description string }{"sane", "SANE scanner support"})
+		}
+		for _, support := range packages {
+			installedVersion, installed := packageVersion(ctx, command, false, support.name)
+			repositoryVersion, available := packageVersion(ctx, command, true, support.name)
+			if !installed && !available {
+				continue
+			}
+			devices[index].Candidates = append(devices[index].Candidates, Candidate{
+				Package: support.name, Version: installedVersion, NewVersion: repositoryVersion, Description: support.description,
+				Evidence:  "Detected " + strings.ToLower(devices[index].Category) + " device; generic support package found in an enabled XBPS repository",
+				Available: available, Installed: installed, CanInstall: available && !installed, CanUpdate: installed && available && installedVersion != repositoryVersion,
+			})
+		}
+	}
+}
+
 func firmwarePackage(device Device) string {
 	if len(device.ID) < 4 {
 		return ""

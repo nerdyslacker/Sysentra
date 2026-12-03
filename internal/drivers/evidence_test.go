@@ -37,6 +37,31 @@ func TestRecommendationsRequireExactIDAndEnabledVoidPackage(t *testing.T) {
 	}
 }
 
+func TestDefaultRulesRecommendSDIOEthernetAndBluetoothFirmware(t *testing.T) {
+	rules, err := parseRules(defaultRules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := evidenceRunner{
+		"xbps-query -R -p pkgver linux-firmware-broadcom": {Stdout: []byte("linux-firmware-broadcom-20260810_1\n")},
+		"xbps-query -R -p pkgver linux-firmware-network":  {Stdout: []byte("linux-firmware-network-20260810_1\n")},
+	}
+	devices := []Device{
+		{Bus: "SDIO", ID: "02D0:A9A6", Category: "Wi-Fi"},
+		{Bus: "PCI", ID: "10EC:8168", Category: "Ethernet"},
+		{Bus: "USB", ID: "8087:0A5A", Category: "Bluetooth"},
+	}
+
+	enrichRecommendations(context.Background(), command, rules, devices)
+
+	wanted := []string{"linux-firmware-broadcom", "linux-firmware-network", "linux-firmware-network"}
+	for index := range devices {
+		if len(devices[index].Candidates) != 1 || devices[index].Candidates[0].Package != wanted[index] || !devices[index].Candidates[0].CanInstall {
+			t.Fatalf("device %d candidates = %#v", index, devices[index].Candidates)
+		}
+	}
+}
+
 func TestActiveDriverPackageCannotBeRemoved(t *testing.T) {
 	rules, err := parseRules("USB\t0BDA:C811\trtl8821cu\trtl8821cu-dkms\tRealtek RTL8821CU USB Wi-Fi driver\n")
 	if err != nil {
@@ -197,5 +222,33 @@ func TestVendorFirmwareDoesNotDuplicateExactRecommendation(t *testing.T) {
 
 	if len(devices[0].Candidates) != 1 {
 		t.Fatalf("candidates = %#v", devices[0].Candidates)
+	}
+}
+
+func TestAddsRepositoryVerifiedPrinterAndScannerSupport(t *testing.T) {
+	command := evidenceRunner{
+		"xbps-query -R -p pkgver cups":         {Stdout: []byte("cups-2.4.20_1\n")},
+		"xbps-query -R -p pkgver cups-filters": {Stdout: []byte("cups-filters-2.0.1_1\n")},
+		"xbps-query -R -p pkgver sane":         {Stdout: []byte("sane-1.4.0_1\n")},
+	}
+	devices := []Device{
+		{Bus: "USB", ID: "04F9:0001", Category: "Printers", Evidence: "USB sysfs device and interface binding"},
+		{Bus: "USB", ID: "04B8:0123", Category: "Scanners", Evidence: "USB device description"},
+	}
+
+	enrichPeripheralSupport(context.Background(), command, devices)
+
+	if len(devices[0].Candidates) != 2 || devices[0].Candidates[0].Package != "cups" || devices[0].Candidates[1].Package != "cups-filters" {
+		t.Fatalf("printer candidates = %#v", devices[0].Candidates)
+	}
+	if len(devices[1].Candidates) != 1 || devices[1].Candidates[0].Package != "sane" {
+		t.Fatalf("scanner candidates = %#v", devices[1].Candidates)
+	}
+	for _, device := range devices {
+		for _, candidate := range device.Candidates {
+			if !candidate.CanInstall || candidate.CanRemove || candidate.Module != "" {
+				t.Fatalf("candidate = %#v", candidate)
+			}
+		}
 	}
 }
