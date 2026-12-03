@@ -42,6 +42,7 @@ type XBPSPlanner struct {
 	fingerprint func() (string, error)
 	now         func() time.Time
 	cacheDir    string
+	sysRoot     string
 }
 
 type Result struct {
@@ -57,14 +58,17 @@ type XBPSExecutor struct {
 	lockPath    string
 	cacheDir    string
 	modulesRoot string
+	sysRoot     string
+	modprobeDir string
+	dracutDir   string
 }
 
 func NewSystemXBPSPlanner(commandRunner runner.Runner) *XBPSPlanner {
-	return &XBPSPlanner{runner: commandRunner, fingerprint: systemPackageFingerprint, now: time.Now, cacheDir: xbpsCache}
+	return &XBPSPlanner{runner: commandRunner, fingerprint: systemPackageFingerprint, now: time.Now, cacheDir: xbpsCache, sysRoot: "/sys"}
 }
 
 func NewSystemXBPSExecutor(commandRunner runner.Runner) *XBPSExecutor {
-	return &XBPSExecutor{runner: commandRunner, fingerprint: systemPackageFingerprint, now: time.Now, lockPath: "/run/lock/sysentra-xbps.lock", cacheDir: xbpsCache, modulesRoot: "/usr/lib/modules"}
+	return &XBPSExecutor{runner: commandRunner, fingerprint: systemPackageFingerprint, now: time.Now, lockPath: "/run/lock/sysentra-xbps.lock", cacheDir: xbpsCache, modulesRoot: "/usr/lib/modules", sysRoot: "/sys", modprobeDir: "/etc/modprobe.d", dracutDir: "/etc/dracut.conf.d"}
 }
 
 func (e *XBPSExecutor) Commit(ctx context.Context, plan Plan) (Result, error) {
@@ -102,6 +106,11 @@ func (e *XBPSExecutor) commit(ctx context.Context, plan Plan, output func(string
 			return Result{}, err
 		}
 	}
+	if plan.Request.Operation == security.SwitchDriver {
+		if err := validateDriverSwitchHardware(e.sysRoot, plan.Request); err != nil {
+			return Result{}, err
+		}
+	}
 	if plan.Request.Operation == security.Downgrade {
 		return e.commitDowngrade(ctx, plan, output)
 	}
@@ -120,6 +129,20 @@ func (e *XBPSExecutor) commit(ctx context.Context, plan Plan, output func(string
 	}
 	if err := verifyPackageResult(ctx, e.runner, plan); err != nil {
 		return Result{}, fmt.Errorf("verify %s: %w", plan.Request.Operation, err)
+	}
+	if plan.Request.Operation == security.SwitchDriver {
+		kernels := installedModuleKernelVersions(e.modulesRoot)
+		if err := verifyInstalledDriverPackages(ctx, e.runner, plan.Request.Packages, []string{plan.Request.TargetDriver}, kernels, nil); err != nil {
+			return Result{}, fmt.Errorf("verify switch target: %w", err)
+		}
+		if err := validateDriverSwitchHardware(e.sysRoot, plan.Request); err != nil {
+			return Result{}, fmt.Errorf("recheck driver binding before staging: %w", err)
+		}
+		diagnostics, err := applyDriverSwitch(ctx, e.runner, plan.Request, kernels, e.modprobeDir, e.dracutDir, output)
+		if err != nil {
+			return Result{}, err
+		}
+		return Result{RequestID: plan.Request.RequestID, Operation: plan.Request.Operation, Diagnostics: append(boundedLines(commandResult.Stdout, commandResult.Stderr), diagnostics...)}, nil
 	}
 	if len(plan.Request.DriverModules) != 0 && (plan.Request.Operation == security.Install || plan.Request.Operation == security.Update) {
 		if err := verifyInstalledDriverPackages(ctx, e.runner, plan.Request.Packages, plan.Request.DriverModules, installedModuleKernelVersions(e.modulesRoot), requiredDracutModules("/etc/dracut.conf", "/etc/dracut.conf.d")); err != nil {
@@ -392,7 +415,7 @@ func verifyPackageResult(ctx context.Context, commandRunner runner.Runner, plan 
 		if _, err := commandRunner.Run(ctx, xbpsQuery, "--list-repos"); err != nil {
 			return fmt.Errorf("read synchronized repositories: %w", err)
 		}
-	case security.Install, security.Update, security.Reinstall, security.Reconfigure:
+	case security.Install, security.Update, security.Reinstall, security.Reconfigure, security.SwitchDriver:
 		expected := make(map[string]string, len(plan.Changes))
 		for _, change := range plan.Changes {
 			if change.ToVersion != "" {
@@ -555,6 +578,8 @@ func executionCommand(request security.PackageRequest) (string, []string, error)
 		return xbpsReconfigure, append([]string{"-f"}, request.Packages...), nil
 	case security.Update:
 		return xbpsInstall, append([]string{"--yes", "--update"}, request.Packages...), nil
+	case security.SwitchDriver:
+		return xbpsInstall, append([]string{"--yes"}, request.Packages...), nil
 	case security.SystemUpgrade:
 		return xbpsInstall, []string{"--memory-sync", "--yes", "--update"}, nil
 	case security.SyncDatabase:
@@ -593,6 +618,11 @@ func (p *XBPSPlanner) Plan(ctx context.Context, request security.PackageRequest)
 	}
 	if request.Operation == security.RemoveDriver {
 		if err := validateDriverPackageRemoval(ctx, p.runner, request.Packages, request.DriverModules); err != nil {
+			return Plan{}, err
+		}
+	}
+	if request.Operation == security.SwitchDriver {
+		if err := validateDriverSwitchHardware(p.sysRoot, request); err != nil {
 			return Plan{}, err
 		}
 	}
@@ -641,6 +671,9 @@ func (p *XBPSPlanner) Plan(ctx context.Context, request security.PackageRequest)
 		return Plan{}, fmt.Errorf("preview %s: %w: %s", request.Operation, err, strings.TrimSpace(string(result.Stderr)))
 	}
 	plan.Diagnostics = boundedLines(result.Stdout, result.Stderr)
+	if request.Operation == security.SwitchDriver {
+		plan.Diagnostics = append(plan.Diagnostics, fmt.Sprintf("Stage %s instead of %s for %s %s and rebuild every installed initramfs. The change takes effect after restart.", request.TargetDriver, request.SourceDriver, request.DriverBus, request.DriverID))
+	}
 	plan.Changes, plan.DownloadSize, plan.InstalledSize = parseNativeChanges(plan.Diagnostics)
 	for _, change := range plan.Changes {
 		if change.Action != "update" {
@@ -902,6 +935,8 @@ func previewCommand(request security.PackageRequest) (string, []string, bool) {
 		args = []string{"--dry-run", "--yes", "--force"}
 	case security.Update:
 		args = []string{"--dry-run", "--yes", "--update"}
+	case security.SwitchDriver:
+		args = []string{"--dry-run", "--yes"}
 	case security.SystemUpgrade:
 		return xbpsInstall, []string{"--memory-sync", "--dry-run", "--yes", "--update"}, true
 	case security.Remove, security.RemoveDriver:

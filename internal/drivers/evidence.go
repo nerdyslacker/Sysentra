@@ -5,6 +5,8 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"sysentra/internal/runner"
@@ -27,6 +29,9 @@ type Candidate struct {
 	CanInstall     bool
 	CanUpdate      bool
 	CanRemove      bool
+	CanSwitch      bool
+	SwitchPending  bool
+	SourceModule   string
 	Service        string
 	ServiceEnabled bool
 	ServiceRunning bool
@@ -62,6 +67,10 @@ func parseRules(input string) ([]rule, error) {
 }
 
 func enrichRecommendations(ctx context.Context, command runner.Runner, rules []rule, devices []Device) {
+	enrichRecommendationsAt(ctx, command, rules, devices, "/etc/modprobe.d", "/etc/dracut.conf.d")
+}
+
+func enrichRecommendationsAt(ctx context.Context, command runner.Runner, rules []rule, devices []Device, modprobeDir, dracutDir string) {
 	activeModules := map[string]bool{}
 	if result, err := command.Run(ctx, "lsmod"); err == nil {
 		for _, line := range strings.Split(string(result.Stdout), "\n") {
@@ -108,19 +117,54 @@ func enrichRecommendations(ctx context.Context, command runner.Runner, rules []r
 				continue
 			}
 			active := activeModules[alternative.module]
+			sourceModule := ""
+			if driverContains(devices[index].Driver, rule.module) && !active {
+				sourceModule = rule.module
+			}
+			pending := sourceModule != "" && driverSwitchPending(modprobeDir, dracutDir, sourceModule, alternative.module)
+			canSwitch := !pending && available && sourceModule != "" && SupportedSwitch(devices[index].Bus, devices[index].ID, sourceModule, alternative.module, alternative.packageName)
 			reason := ""
-			if devices[index].Driver != "" && !driverContains(devices[index].Driver, alternative.module) {
-				reason = "Another kernel driver is active; automatic switching is not supported"
+			if pending {
+				reason = "Switch staged; restart required"
+			}
+			if devices[index].Driver != "" && !driverContains(devices[index].Driver, alternative.module) && !canSwitch {
+				if !pending {
+					reason = "Another kernel driver is active; automatic switching is not supported"
+				}
 			}
 			devices[index].Candidates = append(devices[index].Candidates, Candidate{
 				Module: alternative.module, Package: alternative.packageName, Version: installedVersion, NewVersion: repositoryVersion,
 				Description: "Void DKMS alternative for " + rule.description,
 				Evidence:    fmt.Sprintf("Exact %s ID %s; DKMS package found in an enabled XBPS repository", rule.bus, rule.id), Reason: reason,
 				Available: available, Installed: installed, Active: active,
-				CanInstall: available && !installed && reason == "", CanUpdate: installed && available && installedVersion != repositoryVersion, CanRemove: installed && !active,
+				CanInstall: available && !installed && reason == "" && !canSwitch, CanUpdate: installed && available && installedVersion != repositoryVersion, CanRemove: installed && !active && !canSwitch,
+				CanSwitch: canSwitch, SwitchPending: pending, SourceModule: sourceModule,
 			})
 		}
 	}
+}
+
+func driverSwitchPending(modprobeDir, dracutDir, sourceModule, targetModule string) bool {
+	name := "90-sysentra-driver-" + strings.ReplaceAll(targetModule, "-", "_") + ".conf"
+	modprobe, modprobeErr := os.ReadFile(filepath.Join(modprobeDir, name))
+	dracut, dracutErr := os.ReadFile(filepath.Join(dracutDir, name))
+	return modprobeErr == nil && dracutErr == nil &&
+		string(modprobe) == "# Managed by Sysentra.\nblacklist "+sourceModule+"\n" &&
+		string(dracut) == "# Managed by Sysentra.\nforce_drivers+=\" "+targetModule+" \"\n"
+}
+
+func SupportedSwitch(bus, id, sourceModule, targetModule, packageName string) bool {
+	rules, err := parseRules(defaultRules)
+	if err != nil {
+		return false
+	}
+	for _, rule := range rules {
+		alternative, ok := dkmsAlternatives[rule.module]
+		if ok && rule.bus == bus && rule.id == id && rule.module == sourceModule && alternative.module == targetModule && alternative.packageName == packageName {
+			return true
+		}
+	}
+	return false
 }
 
 func enrichVendorFirmware(ctx context.Context, command runner.Runner, devices []Device) {

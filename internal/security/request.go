@@ -8,7 +8,7 @@ import (
 
 const (
 	APIVersion       = 1
-	HelperAPIVersion = 24
+	HelperAPIVersion = 25
 )
 
 type Operation string
@@ -18,6 +18,7 @@ const (
 	Remove         Operation = "remove"
 	Purge          Operation = "purge"
 	RemoveDriver   Operation = "remove-driver"
+	SwitchDriver   Operation = "switch-driver"
 	Reinstall      Operation = "reinstall"
 	Reconfigure    Operation = "reconfigure"
 	Update         Operation = "update"
@@ -37,9 +38,10 @@ const (
 )
 
 var (
-	requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{7,63}$`)
-	packagePattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}$`)
-	modulePattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
+	requestIDPattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{7,63}$`)
+	packagePattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}$`)
+	modulePattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
+	hardwareIDPattern = regexp.MustCompile(`^[0-9A-F]{4}:[0-9A-F]{4}$`)
 )
 
 type PackageRequest struct {
@@ -49,6 +51,10 @@ type PackageRequest struct {
 	Packages      []string  `json:"packages"`
 	TargetVersion string    `json:"targetVersion,omitempty"`
 	DriverModules []string  `json:"driverModules,omitempty"`
+	DriverBus     string    `json:"driverBus,omitempty"`
+	DriverID      string    `json:"driverId,omitempty"`
+	SourceDriver  string    `json:"sourceDriver,omitempty"`
+	TargetDriver  string    `json:"targetDriver,omitempty"`
 }
 
 func (r PackageRequest) Validate() error {
@@ -72,6 +78,13 @@ func (r PackageRequest) Validate() error {
 	}
 	if r.Operation != Downgrade && r.TargetVersion != "" {
 		return errors.New("target version is only valid for downgrade")
+	}
+	if r.Operation == SwitchDriver {
+		if len(r.Packages) != 1 || r.DriverBus != "USB" || !hardwareIDPattern.MatchString(r.DriverID) || !modulePattern.MatchString(r.SourceDriver) || !modulePattern.MatchString(r.TargetDriver) || r.SourceDriver == r.TargetDriver || len(r.DriverModules) != 0 {
+			return errors.New("driver switch requires one package and an exact USB source and target")
+		}
+	} else if r.DriverBus != "" || r.DriverID != "" || r.SourceDriver != "" || r.TargetDriver != "" {
+		return errors.New("driver hardware fields are only valid for driver switching")
 	}
 	if r.Operation == RemoveDriver || len(r.DriverModules) != 0 {
 		if r.Operation != RemoveDriver && r.Operation != Install && r.Operation != Update {
@@ -101,7 +114,7 @@ func (r PackageRequest) Validate() error {
 
 func validOperation(operation Operation) bool {
 	switch operation {
-	case Install, Remove, Purge, RemoveDriver, Reinstall, Reconfigure, Update, Downgrade, SystemUpgrade, SyncDatabase, Hold, Unhold, RepoLock, RepoUnlock, RemoveOrphans, ForceRemove, CleanCache, VerifyDatabase, ReconfigureAll, PurgeKernels:
+	case Install, Remove, Purge, RemoveDriver, SwitchDriver, Reinstall, Reconfigure, Update, Downgrade, SystemUpgrade, SyncDatabase, Hold, Unhold, RepoLock, RepoUnlock, RemoveOrphans, ForceRemove, CleanCache, VerifyDatabase, ReconfigureAll, PurgeKernels:
 		return true
 	default:
 		return false

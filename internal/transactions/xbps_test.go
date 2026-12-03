@@ -81,6 +81,97 @@ func (activeDriverRunner) Run(_ context.Context, name string, args ...string) (r
 	}
 }
 
+func TestDriverSwitchRequiresExactPresentUSBDeviceAndBinding(t *testing.T) {
+	root := t.TempDir()
+	device := filepath.Join(root, "bus", "usb", "devices", "1-2")
+	intf := filepath.Join(root, "bus", "usb", "devices", "1-2:1.0")
+	driver := filepath.Join(root, "bus", "usb", "drivers", "rtw88_8821cu")
+	for _, path := range []string{device, intf, driver} {
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, value := range map[string]string{"idVendor": "0bda\n", "idProduct": "c811\n"} {
+		if err := os.WriteFile(filepath.Join(device, name), []byte(value), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(driver, filepath.Join(intf, "driver")); err != nil {
+		t.Fatal(err)
+	}
+	request := security.PackageRequest{Version: 1, RequestID: "request-1234", Operation: security.SwitchDriver, Packages: []string{"rtl8821cu-dkms"}, DriverBus: "USB", DriverID: "0BDA:C811", SourceDriver: "rtw88_8821cu", TargetDriver: "8821cu"}
+	if err := validateDriverSwitchHardware(root, request); err != nil {
+		t.Fatal(err)
+	}
+	request.SourceDriver = "rtl8xxxu"
+	if err := validateDriverSwitchHardware(root, request); err == nil {
+		t.Fatal("accepted a source driver that is not bound to the device")
+	}
+}
+
+func TestStageDriverSwitchRefusesExistingConfiguration(t *testing.T) {
+	root := t.TempDir()
+	modprobeDir, dracutDir := filepath.Join(root, "modprobe.d"), filepath.Join(root, "dracut.conf.d")
+	for _, path := range []string{modprobeDir, dracutDir} {
+		if err := os.Mkdir(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	request := security.PackageRequest{SourceDriver: "rtw88_8821cu", TargetDriver: "8821cu"}
+	paths, err := stageDriverSwitch(modprobeDir, dracutDir, request)
+	if err != nil || len(paths) != 2 {
+		t.Fatalf("paths=%#v err=%v", paths, err)
+	}
+	for _, path := range paths {
+		contents, readErr := os.ReadFile(path)
+		if readErr != nil || !strings.Contains(string(contents), "Managed by Sysentra") {
+			t.Fatalf("path=%s contents=%q err=%v", path, contents, readErr)
+		}
+	}
+	if _, err := stageDriverSwitch(modprobeDir, dracutDir, request); err == nil {
+		t.Fatal("existing configuration was overwritten")
+	}
+}
+
+type failingDracutRunner struct{ calls int }
+
+func (r *failingDracutRunner) Run(_ context.Context, name string, args ...string) (runner.Result, error) {
+	if name != dracut || !reflect.DeepEqual(args, []string{"--regenerate-all", "--force"}) {
+		return runner.Result{}, errors.New("unexpected command")
+	}
+	r.calls++
+	if r.calls == 1 {
+		return runner.Result{Stderr: []byte("rebuild failed")}, errors.New("failed")
+	}
+	return runner.Result{}, nil
+}
+
+func TestFailedDriverInitramfsRebuildRemovesStagedPolicy(t *testing.T) {
+	root := t.TempDir()
+	modprobeDir, dracutDir := filepath.Join(root, "modprobe.d"), filepath.Join(root, "dracut.conf.d")
+	for _, path := range []string{modprobeDir, dracutDir} {
+		if err := os.Mkdir(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	command := &failingDracutRunner{}
+	request := security.PackageRequest{SourceDriver: "rtw88_8821cu", TargetDriver: "8821cu"}
+	if _, err := applyDriverSwitch(context.Background(), command, request, nil, modprobeDir, dracutDir, nil); err == nil {
+		t.Fatal("failed initramfs rebuild was accepted")
+	}
+	if command.calls != 2 {
+		t.Fatalf("dracut calls = %d", command.calls)
+	}
+	entries, err := os.ReadDir(modprobeDir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("modprobe entries=%v err=%v", entries, err)
+	}
+	entries, err = os.ReadDir(dracutDir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("dracut entries=%v err=%v", entries, err)
+	}
+}
+
 func TestDriverRemovalRejectsPackageOwningLoadedModule(t *testing.T) {
 	err := validateDriverPackageRemoval(context.Background(), activeDriverRunner{}, []string{"rtl8821cu-dkms"}, []string{"8821cu"})
 	if err == nil || !strings.Contains(err.Error(), "module 8821cu is loaded") {

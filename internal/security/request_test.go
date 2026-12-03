@@ -34,6 +34,39 @@ func TestValidatePackageRequestAcceptsDriverInstallEvidence(t *testing.T) {
 	}
 }
 
+func TestValidatePackageRequestAcceptsExactDriverSwitch(t *testing.T) {
+	request := PackageRequest{
+		Version: APIVersion, RequestID: "request-1234", Operation: SwitchDriver,
+		Packages: []string{"rtl8821cu-dkms"}, DriverBus: "USB", DriverID: "0BDA:C811",
+		SourceDriver: "rtw88_8821cu", TargetDriver: "8821cu",
+	}
+	if err := request.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	request.DriverID = "0BDA:C811;reboot"
+	if err := request.Validate(); err == nil {
+		t.Fatal("driver switch accepted invalid hardware ID")
+	}
+}
+
+func TestValidatePackageRequestRejectsIncompleteDriverSwitch(t *testing.T) {
+	base := PackageRequest{
+		Version: APIVersion, RequestID: "request-1234", Operation: SwitchDriver,
+		Packages: []string{"rtl8821cu-dkms"}, DriverBus: "USB", DriverID: "0BDA:C811",
+		SourceDriver: "rtw88_8821cu", TargetDriver: "8821cu",
+	}
+	requests := []PackageRequest{base, base, base, base}
+	requests[0].Packages = append(requests[0].Packages, "unrelated")
+	requests[1].SourceDriver = ""
+	requests[2].TargetDriver = requests[2].SourceDriver
+	requests[3].DriverBus = "PCI"
+	for _, request := range requests {
+		if err := request.Validate(); err == nil {
+			t.Fatalf("accepted invalid driver switch: %#v", request)
+		}
+	}
+}
+
 func TestValidatePackageRequestAcceptsReconfigure(t *testing.T) {
 	request := PackageRequest{Version: APIVersion, RequestID: "request-1234", Operation: Reconfigure, Packages: []string{"linux7.3"}}
 	if err := request.Validate(); err != nil {

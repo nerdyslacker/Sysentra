@@ -3,6 +3,8 @@ package drivers
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -169,7 +171,7 @@ func TestRecommendsDKMSAlternativeWithoutBaseFirmwarePackage(t *testing.T) {
 	}
 }
 
-func TestBlocksDKMSAlternativeWhileAnotherDriverIsActive(t *testing.T) {
+func TestRequiresSwitchTransactionWhileAnotherDriverIsActive(t *testing.T) {
 	rules, err := parseRules("USB\t0BDA:C811\trtw88_8821cu\tlinux-firmware-network\tRealtek RTL8821CU USB Wi-Fi\n")
 	if err != nil {
 		t.Fatal(err)
@@ -183,8 +185,63 @@ func TestBlocksDKMSAlternativeWhileAnotherDriverIsActive(t *testing.T) {
 	enrichRecommendations(context.Background(), command, rules, devices)
 
 	candidate := devices[0].Candidates[1]
-	if candidate.CanInstall || candidate.Reason != "Another kernel driver is active; automatic switching is not supported" {
+	if candidate.CanInstall || !candidate.CanSwitch || candidate.SourceModule != "rtw88_8821cu" || candidate.Reason != "" {
 		t.Fatalf("DKMS candidate = %#v", candidate)
+	}
+}
+
+func TestOffersOnlyExplicitlyModelledDriverSwitch(t *testing.T) {
+	rules, err := parseRules("USB\t0BDA:C811\trtw88_8821cu\tlinux-firmware-network\tRealtek RTL8821CU USB Wi-Fi\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := evidenceRunner{
+		"xbps-query -R -p pkgver linux-firmware-network": {Stdout: []byte("linux-firmware-network-20260101_1\n")},
+		"xbps-query -R -p pkgver rtl8821cu-dkms":         {Stdout: []byte("rtl8821cu-dkms-20210916+1_1\n")},
+	}
+	devices := []Device{{Bus: "USB", ID: "0BDA:C811", Driver: "rtw88_8821cu", Category: "Wi-Fi"}}
+
+	enrichRecommendations(context.Background(), command, rules, devices)
+
+	candidate := devices[0].Candidates[1]
+	if !candidate.CanSwitch || candidate.SourceModule != "rtw88_8821cu" || candidate.CanInstall {
+		t.Fatalf("candidate = %#v", candidate)
+	}
+	if !SupportedSwitch("USB", "0BDA:C811", "rtw88_8821cu", "8821cu", "rtl8821cu-dkms") {
+		t.Fatal("known exact transition was rejected")
+	}
+	if SupportedSwitch("USB", "0BDA:C811", "rtw88_8821cu", "evil", "rtl8821cu-dkms") {
+		t.Fatal("unmodelled transition was accepted")
+	}
+}
+
+func TestReportsExactStagedDriverSwitchAsPending(t *testing.T) {
+	rules, err := parseRules("USB\t0BDA:C811\trtw88_8821cu\tlinux-firmware-network\tRealtek RTL8821CU USB Wi-Fi\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := evidenceRunner{"xbps-query -R -p pkgver rtl8821cu-dkms": {Stdout: []byte("rtl8821cu-dkms-20210916+1_1\n")}}
+	root := t.TempDir()
+	modprobeDir, dracutDir := filepath.Join(root, "modprobe.d"), filepath.Join(root, "dracut.conf.d")
+	for _, path := range []string{modprobeDir, dracutDir} {
+		if err := os.Mkdir(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	name := "90-sysentra-driver-8821cu.conf"
+	if err := os.WriteFile(filepath.Join(modprobeDir, name), []byte("# Managed by Sysentra.\nblacklist rtw88_8821cu\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dracutDir, name), []byte("# Managed by Sysentra.\nforce_drivers+=\" 8821cu \"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	devices := []Device{{Bus: "USB", ID: "0BDA:C811", Driver: "rtw88_8821cu", Category: "Wi-Fi"}}
+
+	enrichRecommendationsAt(context.Background(), command, rules, devices, modprobeDir, dracutDir)
+
+	candidate := devices[0].Candidates[0]
+	if !candidate.SwitchPending || candidate.CanSwitch || candidate.Reason != "Switch staged; restart required" {
+		t.Fatalf("candidate = %#v", candidate)
 	}
 }
 
@@ -197,6 +254,44 @@ func TestAddsVoidFirmwareForDetectedGPUVendor(t *testing.T) {
 	enrichVendorFirmware(context.Background(), command, devices)
 	if len(devices[0].Candidates) != 1 || devices[0].Candidates[0].Package != "linux-firmware-nvidia" || !devices[0].Candidates[0].CanInstall || devices[0].Candidates[0].CanRemove || devices[0].Candidates[0].Module != "" || devices[0].Candidates[0].Reason != "" {
 		t.Fatalf("candidate = %#v", devices[0].Candidates)
+	}
+}
+
+func TestAddsExactNVIDIACompatibleVoidDriver(t *testing.T) {
+	tests := []struct {
+		id, packageName string
+	}{
+		{"10DE:2684", "nvidia"},
+		{"10DE:1B80", "nvidia580"},
+		{"10DE:1180", "nvidia470"},
+		{"10DE:0DE1", "nvidia390"},
+	}
+	for _, test := range tests {
+		t.Run(test.packageName, func(t *testing.T) {
+			command := evidenceRunner{"xbps-query -R -p pkgver " + test.packageName: {Stdout: []byte(test.packageName + "-1_1\n")}}
+			devices := []Device{{Bus: "PCI", ID: test.id, Category: "Video", Driver: "nouveau"}}
+
+			enrichNVIDIACompatibility(context.Background(), command, devices)
+
+			if len(devices[0].Candidates) != 1 {
+				t.Fatalf("candidates = %#v", devices[0].Candidates)
+			}
+			candidate := devices[0].Candidates[0]
+			if candidate.Package != test.packageName || candidate.CanInstall || candidate.CanSwitch || candidate.Reason == "" || !strings.Contains(candidate.Evidence, "NVIDIA supported-gpus") {
+				t.Fatalf("candidate = %#v", candidate)
+			}
+		})
+	}
+}
+
+func TestDoesNotGuessNVIDIADriverForUnknownGPU(t *testing.T) {
+	command := evidenceRunner{"xbps-query -R -p pkgver nvidia": {Stdout: []byte("nvidia-1_1\n")}}
+	devices := []Device{{Bus: "PCI", ID: "10DE:FFFF", Category: "Video", Driver: "nouveau"}}
+
+	enrichNVIDIACompatibility(context.Background(), command, devices)
+
+	if len(devices[0].Candidates) != 0 {
+		t.Fatalf("candidates = %#v", devices[0].Candidates)
 	}
 }
 

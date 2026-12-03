@@ -256,6 +256,25 @@ func (s *PackageTransactionService) PreviewDriverPackage(packageID, module, oper
 	return s.rememberPlan(packagePlanView(plan)), nil
 }
 
+func (s *PackageTransactionService) PreviewDriverSwitch(bus, deviceID, sourceDriver, targetDriver, packageID string) (PackageTransactionPlanView, error) {
+	requestID, err := newRequestID()
+	if err != nil {
+		return PackageTransactionPlanView{}, err
+	}
+	request := security.PackageRequest{
+		Version: security.APIVersion, RequestID: requestID, Operation: security.SwitchDriver, Packages: []string{packageID},
+		DriverBus: bus, DriverID: deviceID, SourceDriver: sourceDriver, TargetDriver: targetDriver,
+	}
+	if err := request.Validate(); err != nil {
+		return PackageTransactionPlanView{}, err
+	}
+	plan, err := s.client.Plan(context.Background(), request)
+	if err != nil {
+		return PackageTransactionPlanView{}, err
+	}
+	return s.rememberPlan(packagePlanView(plan)), nil
+}
+
 func (s *PackageTransactionService) PreviewDatabaseSync() (PackageTransactionPlanView, error) {
 	return s.previewPackageOperation(security.SyncDatabase)
 }
