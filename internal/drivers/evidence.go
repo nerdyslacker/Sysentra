@@ -154,13 +154,17 @@ func enrichVendorFirmware(ctx context.Context, command runner.Runner, devices []
 }
 
 func enrichPeripheralSupport(ctx context.Context, command runner.Runner, devices []Device) {
+	type supportPackage struct{ name, description string }
 	for index := range devices {
-		packages := []struct{ name, description string }{}
+		packages := []supportPackage{}
 		switch devices[index].Category {
 		case "Printers":
-			packages = append(packages, struct{ name, description string }{"cups", "CUPS printing service"}, struct{ name, description string }{"cups-filters", "CUPS format conversion and driverless printing filters"})
+			packages = append(packages, supportPackage{"cups", "CUPS printing service"}, supportPackage{"cups-filters", "CUPS format conversion and driverless printing filters"})
+			if strings.Contains(strings.ToLower(devices[index].Modalias), "ic07isc01ip04") {
+				packages = append(packages, supportPackage{"ipp-usb", "IPP-over-USB printer support"})
+			}
 		case "Scanners":
-			packages = append(packages, struct{ name, description string }{"sane", "SANE scanner support"})
+			packages = append(packages, supportPackage{"sane", "SANE scanner support"})
 		}
 		for _, support := range packages {
 			installedVersion, installed := packageVersion(ctx, command, false, support.name)

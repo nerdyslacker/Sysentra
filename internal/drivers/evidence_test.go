@@ -252,3 +252,22 @@ func TestAddsRepositoryVerifiedPrinterAndScannerSupport(t *testing.T) {
 		}
 	}
 }
+
+func TestAddsIPPUSBOnlyForMatchingPrinterInterface(t *testing.T) {
+	command := evidenceRunner{
+		"xbps-query -R -p pkgver ipp-usb": {Stdout: []byte("ipp-usb-0.9.23_5\n")},
+	}
+	devices := []Device{
+		{Bus: "USB", ID: "04F9:0001", Category: "Printers", Modalias: "usb:v04F9p0001d0100dc00dsc00dp00ic07isc01ip04in00"},
+		{Bus: "USB", ID: "04F9:0002", Category: "Printers", Modalias: "usb:v04F9p0002d0100dc00dsc00dp00ic07isc01ip02in00"},
+	}
+
+	enrichPeripheralSupport(context.Background(), command, devices)
+
+	if len(devices[0].Candidates) != 1 || devices[0].Candidates[0].Package != "ipp-usb" || !devices[0].Candidates[0].CanInstall {
+		t.Fatalf("IPP-over-USB candidates = %#v", devices[0].Candidates)
+	}
+	if len(devices[1].Candidates) != 0 {
+		t.Fatalf("non-IPP candidates = %#v", devices[1].Candidates)
+	}
+}
