@@ -62,6 +62,7 @@ type XBPSExecutor struct {
 	modprobeDir       string
 	dracutDir         string
 	driverState       string
+	driverRollbackDir string
 	bootIDPath        string
 	armDriverRecovery func() error
 }
@@ -71,7 +72,7 @@ func NewSystemXBPSPlanner(commandRunner runner.Runner) *XBPSPlanner {
 }
 
 func NewSystemXBPSExecutor(commandRunner runner.Runner) *XBPSExecutor {
-	return &XBPSExecutor{runner: commandRunner, fingerprint: systemPackageFingerprint, now: time.Now, lockPath: "/run/lock/sysentra-xbps.lock", cacheDir: xbpsCache, modulesRoot: "/usr/lib/modules", sysRoot: "/sys", modprobeDir: "/etc/modprobe.d", dracutDir: "/etc/dracut.conf.d", driverState: systemDriverSwitchState, bootIDPath: systemBootID, armDriverRecovery: func() error { return armDriverRecovery(systemDriverRecoveryDefinition, systemDriverRecoveryEnabled) }}
+	return &XBPSExecutor{runner: commandRunner, fingerprint: systemPackageFingerprint, now: time.Now, lockPath: "/run/lock/sysentra-xbps.lock", cacheDir: xbpsCache, modulesRoot: "/usr/lib/modules", sysRoot: "/sys", modprobeDir: "/etc/modprobe.d", dracutDir: "/etc/dracut.conf.d", driverState: systemDriverSwitchState, driverRollbackDir: "/var/lib/sysentra", bootIDPath: systemBootID, armDriverRecovery: func() error { return armDriverRecovery(systemDriverRecoveryDefinition, systemDriverRecoveryEnabled) }}
 }
 
 func (e *XBPSExecutor) Commit(ctx context.Context, plan Plan) (Result, error) {
@@ -126,28 +127,38 @@ func (e *XBPSExecutor) commit(ctx context.Context, plan Plan, output func(string
 	if err != nil {
 		return Result{}, err
 	}
+	var driverRollback driverPackageRollback
+	if plan.Request.Operation == security.SwitchDriver {
+		driverRollback, err = prepareDriverPackageRollback(ctx, e.runner, e.cacheDir, e.driverRollbackDir, plan.Changes, output)
+		if err != nil {
+			return Result{}, fmt.Errorf("prepare driver rollback: %w", err)
+		}
+		defer driverRollback.Cleanup()
+	}
 	commandResult, err := runCommand(ctx, e.runner, name, args, output)
 	if err != nil {
-		return Result{}, fmt.Errorf("execute %s: %w: %s", plan.Request.Operation, err, strings.TrimSpace(string(commandResult.Stderr)))
+		cause := fmt.Errorf("execute %s: %w: %s", plan.Request.Operation, err, strings.TrimSpace(string(commandResult.Stderr)))
+		return Result{}, restoreDriverPackages(ctx, e.runner, driverRollback, cause, output)
 	}
 	if err := verifyPackageResult(ctx, e.runner, plan); err != nil {
-		return Result{}, fmt.Errorf("verify %s: %w", plan.Request.Operation, err)
+		cause := fmt.Errorf("verify %s: %w", plan.Request.Operation, err)
+		return Result{}, restoreDriverPackages(ctx, e.runner, driverRollback, cause, output)
 	}
 	if plan.Request.Operation == security.SwitchDriver {
 		kernels := installedModuleKernelVersions(e.modulesRoot)
 		if err := verifyInstalledDriverPackages(ctx, e.runner, plan.Request.Packages, []string{plan.Request.TargetDriver}, kernels, nil); err != nil {
-			return Result{}, fmt.Errorf("verify switch target: %w", err)
+			return Result{}, restoreDriverPackages(ctx, e.runner, driverRollback, fmt.Errorf("verify switch target: %w", err), output)
 		}
 		if err := validateDriverSwitchHardware(e.sysRoot, plan.Request); err != nil {
-			return Result{}, fmt.Errorf("recheck driver binding before staging: %w", err)
+			return Result{}, restoreDriverPackages(ctx, e.runner, driverRollback, fmt.Errorf("recheck driver binding before staging: %w", err), output)
 		}
 		bootID, err := os.ReadFile(e.bootIDPath)
 		if err != nil {
-			return Result{}, fmt.Errorf("read boot ID before staging: %w", err)
+			return Result{}, restoreDriverPackages(ctx, e.runner, driverRollback, fmt.Errorf("read boot ID before staging: %w", err), output)
 		}
 		diagnostics, err := applyDriverSwitch(ctx, e.runner, plan.Request, kernels, e.modprobeDir, e.dracutDir, e.driverState, strings.TrimSpace(string(bootID)), e.armDriverRecovery, output)
 		if err != nil {
-			return Result{}, err
+			return Result{}, restoreDriverPackages(ctx, e.runner, driverRollback, err, output)
 		}
 		return Result{RequestID: plan.Request.RequestID, Operation: plan.Request.Operation, Diagnostics: append(boundedLines(commandResult.Stdout, commandResult.Stderr), diagnostics...)}, nil
 	}
