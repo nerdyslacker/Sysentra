@@ -296,14 +296,28 @@ func TestDoesNotGuessNVIDIADriverForUnknownGPU(t *testing.T) {
 }
 
 func TestAddsVoidFirmwareForDetectedWiFiVendor(t *testing.T) {
-	command := evidenceRunner{
-		"xbps-query -R -p pkgver linux-firmware-broadcom": {Stdout: []byte("linux-firmware-broadcom-20260810_1\n")},
+	tests := []struct {
+		id, packageName string
+	}{
+		{"02D0:A9A6", "linux-firmware-broadcom"},
+		{"0A5C:BD27", "linux-firmware-broadcom"},
+		{"14C3:7922", "linux-firmware-network"},
+		{"0E8D:7961", "linux-firmware-network"},
+		{"168C:003E", "linux-firmware-network"},
+		{"17CB:1103", "linux-firmware-network"},
+		{"0CF3:9271", "linux-firmware-network"},
 	}
-	devices := []Device{{Bus: "SDIO", ID: "02D0:A9A6", Category: "Wi-Fi", Driver: "brcmfmac"}}
+	for _, test := range tests {
+		t.Run(test.id, func(t *testing.T) {
+			command := evidenceRunner{"xbps-query -R -p pkgver " + test.packageName: {Stdout: []byte(test.packageName + "-20260810_1\n")}}
+			devices := []Device{{Bus: "PCI", ID: test.id, Category: "Wi-Fi"}}
 
-	enrichVendorFirmware(context.Background(), command, devices)
-	if len(devices[0].Candidates) != 1 || devices[0].Candidates[0].Package != "linux-firmware-broadcom" || !devices[0].Candidates[0].CanInstall || devices[0].Candidates[0].CanRemove {
-		t.Fatalf("candidate = %#v", devices[0].Candidates)
+			enrichVendorFirmware(context.Background(), command, devices)
+
+			if len(devices[0].Candidates) != 1 || devices[0].Candidates[0].Package != test.packageName || !devices[0].Candidates[0].CanInstall || devices[0].Candidates[0].CanRemove {
+				t.Fatalf("candidate = %#v", devices[0].Candidates)
+			}
+		})
 	}
 }
 
@@ -334,6 +348,28 @@ func TestAddsVoidFirmwareForDetectedBluetoothVendor(t *testing.T) {
 func TestDoesNotGuessFirmwareForUnknownBluetoothVendor(t *testing.T) {
 	command := evidenceRunner{"xbps-query -R -p pkgver linux-firmware-network": {Stdout: []byte("linux-firmware-network-20260810_1\n")}}
 	devices := []Device{{Bus: "USB", ID: "FFFF:0001", Category: "Bluetooth", Driver: "btusb"}}
+
+	enrichVendorFirmware(context.Background(), command, devices)
+
+	if len(devices[0].Candidates) != 0 {
+		t.Fatalf("candidates = %#v", devices[0].Candidates)
+	}
+}
+
+func TestAddsSOFFirmwareForBoundAudioDriver(t *testing.T) {
+	command := evidenceRunner{"xbps-query -R -p pkgver sof-firmware": {Stdout: []byte("sof-firmware-2025.12.2_1\n")}}
+	devices := []Device{{Bus: "PCI", ID: "8086:51CA", Category: "Audio", Driver: "snd_sof_pci_intel_tgl"}}
+
+	enrichVendorFirmware(context.Background(), command, devices)
+
+	if len(devices[0].Candidates) != 1 || devices[0].Candidates[0].Package != "sof-firmware" || !devices[0].Candidates[0].CanInstall || devices[0].Candidates[0].CanRemove || !strings.Contains(devices[0].Candidates[0].Evidence, "snd_sof") {
+		t.Fatalf("candidate = %#v", devices[0].Candidates)
+	}
+}
+
+func TestDoesNotGuessFirmwareForGenericAudioDriver(t *testing.T) {
+	command := evidenceRunner{"xbps-query -R -p pkgver sof-firmware": {Stdout: []byte("sof-firmware-2025.12.2_1\n")}}
+	devices := []Device{{Bus: "PCI", ID: "8086:2668", Category: "Audio", Driver: "snd_hda_intel"}}
 
 	enrichVendorFirmware(context.Background(), command, devices)
 

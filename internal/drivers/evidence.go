@@ -189,6 +189,9 @@ func enrichVendorFirmware(ctx context.Context, command runner.Runner, devices []
 			continue
 		}
 		evidence := devices[index].Bus + " vendor " + devices[index].ID[:4] + " and " + devices[index].Category + " device class; package verified in Void repositories"
+		if packageName == "sof-firmware" {
+			evidence = "Bound snd_sof kernel driver; package verified in Void repositories"
+		}
 		devices[index].Candidates = append(devices[index].Candidates, Candidate{
 			Package: packageName, Version: installedVersion, NewVersion: repositoryVersion,
 			Description: "Void Linux firmware for detected hardware", Evidence: evidence,
@@ -237,16 +240,27 @@ func firmwarePackage(device Device) string {
 		return map[string]string{"1002": "linux-firmware-amd", "10DE": "linux-firmware-nvidia", "8086": "linux-firmware-intel"}[vendor]
 	}
 	if device.Category == "Wi-Fi" {
-		if vendor == "14E4" || vendor == "02D0" {
+		if vendor == "02D0" || vendor == "0A5C" || vendor == "14E4" {
 			return "linux-firmware-broadcom"
 		}
-		return map[string]string{"0BDA": "linux-firmware-network", "10EC": "linux-firmware-network", "168C": "linux-firmware-network", "8086": "linux-firmware-network"}[vendor]
+		return map[string]string{
+			"0BDA": "linux-firmware-network", "0CF3": "linux-firmware-network", "0E8D": "linux-firmware-network",
+			"10EC": "linux-firmware-network", "14C3": "linux-firmware-network", "168C": "linux-firmware-network",
+			"17CB": "linux-firmware-network", "8086": "linux-firmware-network",
+		}[vendor]
 	}
 	if device.Category == "Bluetooth" {
 		if vendor == "0A5C" {
 			return "linux-firmware-broadcom"
 		}
 		return map[string]string{"0BDA": "linux-firmware-network", "0CF3": "linux-firmware-network", "0E8D": "linux-firmware-network", "8087": "linux-firmware-network"}[vendor]
+	}
+	if device.Category == "Audio" {
+		for _, module := range strings.Split(device.Driver, ",") {
+			if strings.HasPrefix(strings.TrimSpace(module), "snd_sof") {
+				return "sof-firmware"
+			}
+		}
 	}
 	return ""
 }
