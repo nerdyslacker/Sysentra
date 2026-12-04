@@ -34,7 +34,8 @@ type driverSwitchState struct {
 }
 
 func validateDriverSwitchHardware(root string, request security.PackageRequest) error {
-	if !drivers.SupportedSwitch(request.DriverBus, request.DriverID, request.SourceDriver, request.TargetDriver, request.Packages[0]) {
+	supported := drivers.SupportedSwitch(request.DriverBus, request.DriverID, request.SourceDriver, request.TargetDriver, request.Packages[0]) || (request.SourceDriver == "nvidia" && request.TargetDriver == "nvidia" && drivers.SupportedNVIDIABranchSwitch(request.DriverBus, request.DriverID, request.SourcePackage, request.Packages[0]))
+	if !supported {
 		return errors.New("driver switch is not an exact supported transition")
 	}
 	bound, present := exactDriverBinding(root, request.DriverBus, request.DriverID)
@@ -44,13 +45,23 @@ func validateDriverSwitchHardware(root string, request security.PackageRequest) 
 	return fmt.Errorf("%s %s is not currently bound to %s", request.DriverBus, request.DriverID, request.SourceDriver)
 }
 
+func validateDriverSwitchSourcePackage(ctx context.Context, commandRunner runner.Runner, request security.PackageRequest) error {
+	if request.SourcePackage == "" {
+		return nil
+	}
+	if err := verifyInstalledPackage(ctx, commandRunner, request.SourcePackage, ""); err != nil {
+		return fmt.Errorf("verify source driver package: %w", err)
+	}
+	return nil
+}
+
 func stageDriverSwitch(modprobeDir, dracutDir string, request security.PackageRequest) ([]string, error) {
 	for _, dir := range []string{modprobeDir, dracutDir} {
 		if err := ensureConfigurationDirectory(dir); err != nil {
 			return nil, err
 		}
 	}
-	paths := driverSwitchPaths(modprobeDir, dracutDir, request.TargetDriver)
+	paths := driverSwitchPathsForRequest(modprobeDir, dracutDir, request)
 	contents := driverSwitchContents(request)
 	for index, path := range paths {
 		if err := writeExclusive(path, contents[index]); err != nil {
@@ -211,7 +222,18 @@ func driverSwitchPaths(modprobeDir, dracutDir, target string) []string {
 	return []string{filepath.Join(modprobeDir, name), filepath.Join(dracutDir, name)}
 }
 
+func driverSwitchPathsForRequest(modprobeDir, dracutDir string, request security.PackageRequest) []string {
+	paths := driverSwitchPaths(modprobeDir, dracutDir, request.TargetDriver)
+	if request.SourcePackage != "" {
+		return paths[1:]
+	}
+	return paths
+}
+
 func driverSwitchContents(request security.PackageRequest) [][]byte {
+	if request.SourcePackage != "" {
+		return [][]byte{[]byte("# Managed by Sysentra.\nforce_drivers+=\" " + strings.Join(driverSwitchModules(request), " ") + " \"\n")}
+	}
 	return [][]byte{
 		[]byte("# Managed by Sysentra.\nblacklist " + request.SourceDriver + "\n"),
 		[]byte("# Managed by Sysentra.\nforce_drivers+=\" " + strings.Join(driverSwitchModules(request), " ") + " \"\n"),
@@ -219,14 +241,14 @@ func driverSwitchContents(request security.PackageRequest) [][]byte {
 }
 
 func driverSwitchModules(request security.PackageRequest) []string {
-	if request.DriverBus == "PCI" && request.SourceDriver == "nouveau" && request.TargetDriver == "nvidia" {
+	if request.DriverBus == "PCI" && request.TargetDriver == "nvidia" {
 		return []string{"nvidia", "nvidia_modeset", "nvidia_drm", "nvidia_uvm"}
 	}
 	return []string{request.TargetDriver}
 }
 
 func driverVerificationPackages(request security.PackageRequest) []string {
-	if request.DriverBus == "PCI" && request.SourceDriver == "nouveau" && request.TargetDriver == "nvidia" && len(request.Packages) == 1 {
+	if request.DriverBus == "PCI" && request.TargetDriver == "nvidia" && len(request.Packages) == 1 {
 		return []string{request.Packages[0] + "-dkms"}
 	}
 	return request.Packages
@@ -248,7 +270,7 @@ func verifyDriverSwitchInitramfs(ctx context.Context, commandRunner runner.Runne
 }
 
 func writeDriverSwitchState(path string, request security.PackageRequest, bootID, expectedVersion string, rollback ...driverPackageRollback) error {
-	if err := request.Validate(); err != nil || !drivers.SupportedSwitch(request.DriverBus, request.DriverID, request.SourceDriver, request.TargetDriver, request.Packages[0]) {
+	if err := request.Validate(); err != nil || (request.SourcePackage == "" && !drivers.SupportedSwitch(request.DriverBus, request.DriverID, request.SourceDriver, request.TargetDriver, request.Packages[0])) || (request.SourcePackage != "" && !drivers.SupportedNVIDIABranchSwitch(request.DriverBus, request.DriverID, request.SourcePackage, request.Packages[0])) {
 		return errors.New("refusing invalid driver switch state")
 	}
 	if strings.TrimSpace(bootID) == "" {
@@ -320,7 +342,7 @@ func reconcileDriverSwitch(ctx context.Context, commandRunner runner.Runner, sys
 		return "", err
 	}
 	var state driverSwitchState
-	if err := json.Unmarshal(data, &state); err != nil || state.Request.Validate() != nil || strings.TrimSpace(state.BootID) == "" || !drivers.SupportedSwitch(state.Request.DriverBus, state.Request.DriverID, state.Request.SourceDriver, state.Request.TargetDriver, state.Request.Packages[0]) || !validExpectedDriverVersion(state.Request, state.ExpectedVersion) {
+	if err := json.Unmarshal(data, &state); err != nil || state.Request.Validate() != nil || strings.TrimSpace(state.BootID) == "" || (state.Request.SourcePackage == "" && !drivers.SupportedSwitch(state.Request.DriverBus, state.Request.DriverID, state.Request.SourceDriver, state.Request.TargetDriver, state.Request.Packages[0])) || (state.Request.SourcePackage != "" && !drivers.SupportedNVIDIABranchSwitch(state.Request.DriverBus, state.Request.DriverID, state.Request.SourcePackage, state.Request.Packages[0])) || !validExpectedDriverVersion(state.Request, state.ExpectedVersion) {
 		return "", errors.New("invalid pending driver switch state")
 	}
 	rollback, err := driverRollbackFromState(statePath, state)
@@ -335,7 +357,7 @@ func reconcileDriverSwitch(ctx context.Context, commandRunner runner.Runner, sys
 	if !present || (bound == "" && request.DriverBus == "USB") {
 		return "pending", nil
 	}
-	paths := driverSwitchPaths(modprobeDir, dracutDir, request.TargetDriver)
+	paths := driverSwitchPathsForRequest(modprobeDir, dracutDir, request)
 	if err := validateDriverSwitchFiles(paths, driverSwitchContents(request)); err != nil {
 		return "", err
 	}

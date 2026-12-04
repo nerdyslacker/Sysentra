@@ -88,6 +88,24 @@ func TestApplyDriverSwitchPersistsRestartVerification(t *testing.T) {
 	}
 }
 
+func TestNVIDIABranchSwitchNeverBlacklistsSharedModule(t *testing.T) {
+	request := security.PackageRequest{Packages: []string{"nvidia"}, SourcePackage: "nvidia470", DriverBus: "PCI", SourceDriver: "nvidia", TargetDriver: "nvidia"}
+	contents := driverSwitchContents(request)
+	if len(contents) != 1 || strings.Contains(string(contents[0]), "blacklist") || !strings.Contains(string(contents[0]), "nvidia_modeset") {
+		t.Fatalf("contents = %q", contents)
+	}
+}
+
+func TestNVIDIABranchSwitchRequiresInstalledSourcePackage(t *testing.T) {
+	request := security.PackageRequest{SourcePackage: "nvidia470"}
+	if err := validateDriverSwitchSourcePackage(context.Background(), verificationRunner{result: runner.Result{Stdout: []byte("nvidia470-470.256.02_1\n")}}, request); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateDriverSwitchSourcePackage(context.Background(), verificationRunner{err: exitError(2)}, request); err == nil {
+		t.Fatal("missing source branch was accepted")
+	}
+}
+
 func TestArmDriverRecoveryCreatesOnlyExactServiceLink(t *testing.T) {
 	root := t.TempDir()
 	definition := filepath.Join(root, "etc", "sv", "sysentra-driver-recovery")

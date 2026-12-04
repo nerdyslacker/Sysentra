@@ -697,12 +697,17 @@
 
   async function openDriverSwitch(device: DriverDeviceView, candidate: DriverDeviceView['candidates'][number]) {
     if (focusMinimizedTransaction() || !candidate.canSwitch || !candidate.sourceModule) return;
-    const recovery = device.bus === 'PCI' && candidate.sourceModule === 'nouveau'
-      ? ' Early-boot recovery restores the previous module policy if NVIDIA does not bind; restart once more to use the restored driver.'
+    const branchSwitch = candidate.sourcePackage && candidate.sourceModule === candidate.module;
+    const recovery = device.bus === 'PCI' && branchSwitch
+      ? ' Early-boot recovery restores the previous driver packages if the target branch fails; restart once more to use the restored driver.'
+      : device.bus === 'PCI' && candidate.sourceModule === 'nouveau'
+        ? ' Early-boot recovery restores the previous module policy if NVIDIA does not bind; restart once more to use the restored driver.'
       : '';
     confirmation = {
-      title: `Switch to ${candidate.module}`,
-      description: `Install ${candidate.package}, replace ${candidate.sourceModule} with ${candidate.module} for ${device.bus} ${device.id}, and rebuild every installed initramfs. The current driver remains active until restart.${recovery}`,
+      title: `Switch to ${branchSwitch ? candidate.package : candidate.module}`,
+      description: branchSwitch
+        ? `Replace ${candidate.sourcePackage} with ${candidate.package} for ${device.bus} ${device.id}, rebuild every installed initramfs, and verify the loaded NVIDIA version after restart.${recovery}`
+        : `Install ${candidate.package}, replace ${candidate.sourceModule} with ${candidate.module} for ${device.bus} ${device.id}, and rebuild every installed initramfs. The current driver remains active until restart.${recovery}`,
       destructive: true
     };
     transactionPlan = null;
@@ -715,7 +720,7 @@
     confirmationDialog.showModal();
     const sequence = ++transactionSequence;
     try {
-      const plan = await PreviewDriverSwitch(device.bus, device.id, candidate.sourceModule, candidate.module, candidate.package);
+      const plan = await PreviewDriverSwitch(device.bus, device.id, candidate.sourceModule, candidate.module, candidate.sourcePackage || '', candidate.package);
       if (sequence === transactionSequence) transactionPlan = plan;
     } catch (error) {
       if (sequence === transactionSequence) transactionError = error instanceof Error ? error.message : String(error);

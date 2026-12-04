@@ -294,7 +294,7 @@ func TestNVIDIARecommendationIdentifiesInstalledAlternativeBranch(t *testing.T) 
 
 	enrichNVIDIACompatibility(context.Background(), command, devices)
 
-	if len(devices[0].Candidates) != 1 || devices[0].Candidates[0].SourcePackage != "nvidia470" {
+	if len(devices[0].Candidates) != 1 || devices[0].Candidates[0].SourcePackage != "nvidia470" || !devices[0].Candidates[0].CanSwitch || devices[0].Candidates[0].SourceModule != "nvidia" {
 		t.Fatalf("candidate = %#v", devices[0].Candidates)
 	}
 }

@@ -60,6 +60,17 @@ func TestValidatePackageRequestAcceptsExactPCIDriverSwitch(t *testing.T) {
 	}
 }
 
+func TestValidatePackageRequestAcceptsNVIDIABranchSwitch(t *testing.T) {
+	request := PackageRequest{
+		Version: APIVersion, RequestID: "request-1234", Operation: SwitchDriver,
+		Packages: []string{"nvidia"}, SourcePackage: "nvidia470", DriverBus: "PCI", DriverID: "10DE:2684",
+		SourceDriver: "nvidia", TargetDriver: "nvidia",
+	}
+	if err := request.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestValidatePackageRequestRejectsIncompleteDriverSwitch(t *testing.T) {
 	base := PackageRequest{
 		Version: APIVersion, RequestID: "request-1234", Operation: SwitchDriver,

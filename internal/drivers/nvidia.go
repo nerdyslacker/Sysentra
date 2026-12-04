@@ -33,9 +33,12 @@ func enrichNVIDIACompatibility(ctx context.Context, command runner.Runner, devic
 			sourceModule = "nouveau"
 		} else if driverContains(devices[index].Driver, "nvidia") {
 			sourcePackage = installedNVIDIABranch(ctx, command, packageName)
+			if sourcePackage != "" {
+				sourceModule = "nvidia"
+			}
 		}
-		pending := sourceModule != "" && driverSwitchPending("/etc/modprobe.d", "/etc/dracut.conf.d", sourceModule, "nvidia")
-		canSwitch := !pending && available && supportedNVIDIASwitch(devices[index].Bus, devices[index].ID, sourceModule, "nvidia", packageName)
+		pending := sourceModule != "" && sourceModule != "nvidia" && driverSwitchPending("/etc/modprobe.d", "/etc/dracut.conf.d", sourceModule, "nvidia")
+		canSwitch := !pending && available && (supportedNVIDIASwitch(devices[index].Bus, devices[index].ID, sourceModule, "nvidia", packageName) || SupportedNVIDIABranchSwitch(devices[index].Bus, devices[index].ID, sourcePackage, packageName))
 		reason := "NVIDIA switching is not supported for this branch"
 		if canSwitch {
 			reason = ""
@@ -51,6 +54,18 @@ func enrichNVIDIACompatibility(ctx context.Context, command runner.Runner, devic
 			CanUpdate: installed && available && installedVersion != repositoryVersion, CanSwitch: canSwitch, SwitchPending: pending, SourceModule: sourceModule, SourcePackage: sourcePackage,
 		})
 	}
+}
+
+func SupportedNVIDIABranchSwitch(bus, id, sourcePackage, targetPackage string) bool {
+	if bus != "PCI" || sourcePackage == "" || sourcePackage == targetPackage {
+		return false
+	}
+	validSource := false
+	for _, name := range []string{"nvidia", "nvidia580", "nvidia470", "nvidia390"} {
+		validSource = validSource || sourcePackage == name
+	}
+	compatible, _ := nvidiaPackage(Device{Bus: bus, ID: id, Category: "Video"})
+	return validSource && compatible == targetPackage
 }
 
 func installedNVIDIABranch(ctx context.Context, command runner.Runner, target string) string {

@@ -244,7 +244,7 @@ func TestPackageTransactionServicePlansDriverInstallWithModuleEvidence(t *testin
 func TestPackageTransactionServicePlansExactDriverSwitch(t *testing.T) {
 	client := &transactionClientStub{plan: transactions.Plan{ExpiresAt: time.Unix(100, 0)}}
 	service := NewPackageTransactionService(client, &transactionRunnerStub{})
-	plan, err := service.PreviewDriverSwitch("USB", "0BDA:C811", "rtw88_8821cu", "8821cu", "rtl8821cu-dkms")
+	plan, err := service.PreviewDriverSwitch("USB", "0BDA:C811", "rtw88_8821cu", "8821cu", "", "rtl8821cu-dkms")
 	if err != nil || plan.RequestID == "" || client.request.Operation != security.SwitchDriver || client.request.DriverID != "0BDA:C811" || client.request.SourceDriver != "rtw88_8821cu" || client.request.TargetDriver != "8821cu" {
 		t.Fatalf("request=%#v plan=%#v err=%v", client.request, plan, err)
 	}
