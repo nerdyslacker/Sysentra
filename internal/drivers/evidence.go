@@ -32,6 +32,7 @@ type Candidate struct {
 	CanSwitch      bool
 	SwitchPending  bool
 	SourceModule   string
+	SourcePackage  string
 	Service        string
 	ServiceEnabled bool
 	ServiceRunning bool
@@ -216,7 +217,7 @@ func enrichPeripheralSupport(ctx context.Context, command runner.Runner, devices
 			if strings.Contains(strings.ToLower(devices[index].Modalias), "ic07isc01ip04") {
 				packages = append(packages, supportPackage{name: "ipp-usb", description: "IPP-over-USB printer support"})
 			}
-			if name, description := printerVendorPackage(devices[index].Name); name != "" {
+			if name, description := printerVendorPackage(devices[index]); name != "" {
 				packages = append(packages, supportPackage{name: name, description: description, vendorSpecific: true})
 			}
 		case "Scanners":
@@ -244,8 +245,18 @@ func enrichPeripheralSupport(ctx context.Context, command runner.Runner, devices
 	}
 }
 
-func printerVendorPackage(name string) (string, string) {
-	words := strings.FieldsFunc(strings.ToLower(name), func(char rune) bool {
+func printerVendorPackage(device Device) (string, string) {
+	if device.Bus == "USB" && len(device.ID) >= 4 {
+		switch device.ID[:4] {
+		case "03F0":
+			return "hplip", "HP Linux printing and imaging support"
+		case "04B8":
+			return "epson-inkjet-printer-escpr", "Epson ESC/P-R printer driver"
+		case "04A9":
+			return "cnijfilter2", "Canon IJ printer driver"
+		}
+	}
+	words := strings.FieldsFunc(strings.ToLower(device.Name), func(char rune) bool {
 		return char < 'a' || char > 'z'
 	})
 	for _, word := range words {

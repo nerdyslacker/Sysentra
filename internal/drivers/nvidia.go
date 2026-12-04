@@ -28,8 +28,11 @@ func enrichNVIDIACompatibility(ctx context.Context, command runner.Runner, devic
 			continue
 		}
 		sourceModule := ""
+		sourcePackage := ""
 		if driverContains(devices[index].Driver, "nouveau") {
 			sourceModule = "nouveau"
+		} else if driverContains(devices[index].Driver, "nvidia") {
+			sourcePackage = installedNVIDIABranch(ctx, command, packageName)
 		}
 		pending := sourceModule != "" && driverSwitchPending("/etc/modprobe.d", "/etc/dracut.conf.d", sourceModule, "nvidia")
 		canSwitch := !pending && available && supportedNVIDIASwitch(devices[index].Bus, devices[index].ID, sourceModule, "nvidia", packageName)
@@ -45,9 +48,26 @@ func enrichNVIDIACompatibility(ctx context.Context, command runner.Runner, devic
 			Evidence:    "Exact PCI ID " + devices[index].ID + " in NVIDIA supported-gpus metadata; package found in an enabled XBPS repository",
 			Reason:      reason,
 			Available:   available, Installed: installed, Active: driverContains(devices[index].Driver, "nvidia"),
-			CanUpdate: installed && available && installedVersion != repositoryVersion, CanSwitch: canSwitch, SwitchPending: pending, SourceModule: sourceModule,
+			CanUpdate: installed && available && installedVersion != repositoryVersion, CanSwitch: canSwitch, SwitchPending: pending, SourceModule: sourceModule, SourcePackage: sourcePackage,
 		})
 	}
+}
+
+func installedNVIDIABranch(ctx context.Context, command runner.Runner, target string) string {
+	installed := ""
+	for _, packageName := range []string{"nvidia", "nvidia580", "nvidia470", "nvidia390"} {
+		if packageName == target {
+			continue
+		}
+		if _, found := packageVersion(ctx, command, false, packageName); !found {
+			continue
+		}
+		if installed != "" {
+			return ""
+		}
+		installed = packageName
+	}
+	return installed
 }
 
 func supportedNVIDIASwitch(bus, id, sourceModule, targetModule, packageName string) bool {

@@ -285,6 +285,20 @@ func TestAddsExactNVIDIACompatibleVoidDriver(t *testing.T) {
 	}
 }
 
+func TestNVIDIARecommendationIdentifiesInstalledAlternativeBranch(t *testing.T) {
+	command := evidenceRunner{
+		"xbps-query -R -p pkgver nvidia": {Stdout: []byte("nvidia-590.48.01_1\n")},
+		"xbps-query -p pkgver nvidia470": {Stdout: []byte("nvidia470-470.256.02_1\n")},
+	}
+	devices := []Device{{Bus: "PCI", ID: "10DE:2684", Category: "Video", Driver: "nvidia"}}
+
+	enrichNVIDIACompatibility(context.Background(), command, devices)
+
+	if len(devices[0].Candidates) != 1 || devices[0].Candidates[0].SourcePackage != "nvidia470" {
+		t.Fatalf("candidate = %#v", devices[0].Candidates)
+	}
+}
+
 func TestSupportsExactNVIDIANouveauSwitches(t *testing.T) {
 	for _, request := range [][5]string{
 		{"PCI", "10DE:2684", "nouveau", "nvidia", "nvidia"},
@@ -460,6 +474,28 @@ func TestAddsRepositoryVerifiedVendorPrinterSupport(t *testing.T) {
 			enrichPeripheralSupport(context.Background(), command, devices)
 
 			if len(devices[0].Candidates) != 1 || devices[0].Candidates[0].Package != test.packageName || !devices[0].Candidates[0].CanInstall || !strings.Contains(devices[0].Candidates[0].Evidence, test.name) {
+				t.Fatalf("candidates = %#v", devices[0].Candidates)
+			}
+		})
+	}
+}
+
+func TestIdentifiesUSBPrinterVendorWithoutVendorName(t *testing.T) {
+	tests := []struct{ id, packageName string }{
+		{"03F0:1234", "hplip"},
+		{"04B8:1234", "epson-inkjet-printer-escpr"},
+		{"04A9:1234", "cnijfilter2"},
+	}
+	for _, test := range tests {
+		t.Run(test.packageName, func(t *testing.T) {
+			command := evidenceRunner{
+				"xbps-query -R -p pkgver " + test.packageName: {Stdout: []byte(test.packageName + "-1_1\n")},
+			}
+			devices := []Device{{Bus: "USB", ID: test.id, Category: "Printers", Name: "USB Printer"}}
+
+			enrichPeripheralSupport(context.Background(), command, devices)
+
+			if len(devices[0].Candidates) != 1 || devices[0].Candidates[0].Package != test.packageName {
 				t.Fatalf("candidates = %#v", devices[0].Candidates)
 			}
 		})

@@ -377,6 +377,7 @@ type DriverCandidateView struct {
 	CanSwitch      bool   `json:"canSwitch"`
 	SwitchPending  bool   `json:"switchPending"`
 	SourceModule   string `json:"sourceModule"`
+	SourcePackage  string `json:"sourcePackage"`
 	Service        string `json:"service"`
 	ServiceEnabled bool   `json:"serviceEnabled"`
 	ServiceRunning bool   `json:"serviceRunning"`
@@ -529,7 +530,7 @@ func (s *SystemService) ListDrivers() (DriverCatalogView, error) {
 		case status == "confirmed":
 			view.Diagnostics = append(view.Diagnostics, "Driver switch confirmed after restart")
 		case status == "rolled-back":
-			view.Warnings = append(view.Warnings, "The last driver switch failed after restart and was rolled back")
+			view.Warnings = append(view.Warnings, "The last driver switch failed after restart and was rolled back. Restart again to load the restored driver")
 		case status == "pending":
 			view.Diagnostics = append(view.Diagnostics, "Driver switch verification is waiting for the adapter")
 		case status == "pending-restart":
@@ -544,7 +545,7 @@ func (s *SystemService) ListDrivers() (DriverCatalogView, error) {
 	for index, device := range catalog.Devices {
 		candidates := make([]DriverCandidateView, len(device.Candidates))
 		for candidateIndex, candidate := range device.Candidates {
-			candidates[candidateIndex] = DriverCandidateView{Module: candidate.Module, Package: candidate.Package, Version: candidate.Version, NewVersion: candidate.NewVersion, Description: candidate.Description, Evidence: candidate.Evidence, Reason: candidate.Reason, Available: candidate.Available, Installed: candidate.Installed, Active: candidate.Active, CanInstall: candidate.CanInstall, CanUpdate: candidate.CanUpdate, CanRemove: candidate.CanRemove, CanSwitch: candidate.CanSwitch, SwitchPending: candidate.SwitchPending, SourceModule: candidate.SourceModule, Service: candidate.Service, ServiceEnabled: candidate.ServiceEnabled, ServiceRunning: candidate.ServiceRunning, CanEnable: candidate.CanEnable}
+			candidates[candidateIndex] = DriverCandidateView{Module: candidate.Module, Package: candidate.Package, Version: candidate.Version, NewVersion: candidate.NewVersion, Description: candidate.Description, Evidence: candidate.Evidence, Reason: candidate.Reason, Available: candidate.Available, Installed: candidate.Installed, Active: candidate.Active, CanInstall: candidate.CanInstall, CanUpdate: candidate.CanUpdate, CanRemove: candidate.CanRemove, CanSwitch: candidate.CanSwitch, SwitchPending: candidate.SwitchPending, SourceModule: candidate.SourceModule, SourcePackage: candidate.SourcePackage, Service: candidate.Service, ServiceEnabled: candidate.ServiceEnabled, ServiceRunning: candidate.ServiceRunning, CanEnable: candidate.CanEnable}
 		}
 		view.Devices[index] = DriverDeviceView{Category: device.Category, Bus: device.Bus, ID: device.ID, Name: device.Name, Driver: device.Driver, Status: device.Status(), Evidence: device.Evidence, Candidates: candidates}
 	}

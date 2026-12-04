@@ -85,10 +85,10 @@ func (s firmwareReaderStub) List(context.Context) (firmware.Catalog, error) { re
 func (s driverReaderStub) List(context.Context) (drivers.Catalog, error)    { return s.catalog, nil }
 
 func TestDriverCatalogPreservesVerifiedPackageActions(t *testing.T) {
-	device := drivers.Device{Bus: "USB", ID: "0BDA:C811", Candidates: []drivers.Candidate{{Module: "8821cu", Package: "rtl8821cu-dkms", Available: true, CanSwitch: true, SourceModule: "rtw88_8821cu", Evidence: "Exact USB ID", Service: "qemu-ga", CanEnable: true}}}
+	device := drivers.Device{Bus: "USB", ID: "0BDA:C811", Candidates: []drivers.Candidate{{Module: "8821cu", Package: "rtl8821cu-dkms", Available: true, CanSwitch: true, SourceModule: "rtw88_8821cu", SourcePackage: "linux", Evidence: "Exact USB ID", Service: "qemu-ga", CanEnable: true}}}
 	service := NewSystemService(nil, nil, nil, nil, nil, nil, nil, driverReaderStub{catalog: drivers.Catalog{Devices: []drivers.Device{device}}}, nil, nil, nil, nil, nil, nil, nil)
 	view, err := service.ListDrivers()
-	if err != nil || len(view.Devices) != 1 || len(view.Devices[0].Candidates) != 1 || !view.Devices[0].Candidates[0].CanSwitch || view.Devices[0].Candidates[0].SourceModule != "rtw88_8821cu" || view.Devices[0].Candidates[0].Service != "qemu-ga" || !view.Devices[0].Candidates[0].CanEnable {
+	if err != nil || len(view.Devices) != 1 || len(view.Devices[0].Candidates) != 1 || !view.Devices[0].Candidates[0].CanSwitch || view.Devices[0].Candidates[0].SourceModule != "rtw88_8821cu" || view.Devices[0].Candidates[0].SourcePackage != "linux" || view.Devices[0].Candidates[0].Service != "qemu-ga" || !view.Devices[0].Candidates[0].CanEnable {
 		t.Fatalf("view=%#v err=%v", view, err)
 	}
 }
@@ -99,7 +99,7 @@ func TestDriverCatalogReportsPostRestartRollback(t *testing.T) {
 
 	view, err := service.ListDrivers()
 
-	if err != nil || len(view.Warnings) != 1 || !strings.Contains(view.Warnings[0], "rolled back") {
+	if err != nil || len(view.Warnings) != 1 || !strings.Contains(view.Warnings[0], "rolled back") || !strings.Contains(view.Warnings[0], "Restart again") {
 		t.Fatalf("view=%#v err=%v", view, err)
 	}
 }
