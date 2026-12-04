@@ -698,7 +698,7 @@
   async function openDriverSwitch(device: DriverDeviceView, candidate: DriverDeviceView['candidates'][number]) {
     if (focusMinimizedTransaction() || !candidate.canSwitch || !candidate.sourceModule) return;
     const recovery = device.bus === 'PCI' && candidate.sourceModule === 'nouveau'
-      ? ' If NVIDIA does not bind after restart, start Sysentra from a TTY to trigger rollback, then restart again.'
+      ? ' Early-boot recovery restores the previous module policy if NVIDIA does not bind; restart once more to use the restored driver.'
       : '';
     confirmation = {
       title: `Switch to ${candidate.module}`,

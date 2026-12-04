@@ -52,17 +52,18 @@ type Result struct {
 }
 
 type XBPSExecutor struct {
-	runner      runner.Runner
-	fingerprint func() (string, error)
-	now         func() time.Time
-	lockPath    string
-	cacheDir    string
-	modulesRoot string
-	sysRoot     string
-	modprobeDir string
-	dracutDir   string
-	driverState string
-	bootIDPath  string
+	runner            runner.Runner
+	fingerprint       func() (string, error)
+	now               func() time.Time
+	lockPath          string
+	cacheDir          string
+	modulesRoot       string
+	sysRoot           string
+	modprobeDir       string
+	dracutDir         string
+	driverState       string
+	bootIDPath        string
+	armDriverRecovery func() error
 }
 
 func NewSystemXBPSPlanner(commandRunner runner.Runner) *XBPSPlanner {
@@ -70,7 +71,7 @@ func NewSystemXBPSPlanner(commandRunner runner.Runner) *XBPSPlanner {
 }
 
 func NewSystemXBPSExecutor(commandRunner runner.Runner) *XBPSExecutor {
-	return &XBPSExecutor{runner: commandRunner, fingerprint: systemPackageFingerprint, now: time.Now, lockPath: "/run/lock/sysentra-xbps.lock", cacheDir: xbpsCache, modulesRoot: "/usr/lib/modules", sysRoot: "/sys", modprobeDir: "/etc/modprobe.d", dracutDir: "/etc/dracut.conf.d", driverState: systemDriverSwitchState, bootIDPath: systemBootID}
+	return &XBPSExecutor{runner: commandRunner, fingerprint: systemPackageFingerprint, now: time.Now, lockPath: "/run/lock/sysentra-xbps.lock", cacheDir: xbpsCache, modulesRoot: "/usr/lib/modules", sysRoot: "/sys", modprobeDir: "/etc/modprobe.d", dracutDir: "/etc/dracut.conf.d", driverState: systemDriverSwitchState, bootIDPath: systemBootID, armDriverRecovery: func() error { return armDriverRecovery(systemDriverRecoveryDefinition, systemDriverRecoveryEnabled) }}
 }
 
 func (e *XBPSExecutor) Commit(ctx context.Context, plan Plan) (Result, error) {
@@ -144,7 +145,7 @@ func (e *XBPSExecutor) commit(ctx context.Context, plan Plan, output func(string
 		if err != nil {
 			return Result{}, fmt.Errorf("read boot ID before staging: %w", err)
 		}
-		diagnostics, err := applyDriverSwitch(ctx, e.runner, plan.Request, kernels, e.modprobeDir, e.dracutDir, e.driverState, strings.TrimSpace(string(bootID)), output)
+		diagnostics, err := applyDriverSwitch(ctx, e.runner, plan.Request, kernels, e.modprobeDir, e.dracutDir, e.driverState, strings.TrimSpace(string(bootID)), e.armDriverRecovery, output)
 		if err != nil {
 			return Result{}, err
 		}

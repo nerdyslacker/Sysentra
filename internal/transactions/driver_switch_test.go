@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"sysentra/internal/runner"
@@ -51,11 +52,101 @@ func TestApplyDriverSwitchPersistsRestartVerification(t *testing.T) {
 	statePath := filepath.Join(root, "state", "driver-switch.json")
 	request := security.PackageRequest{Version: security.APIVersion, RequestID: "request-1234", Operation: security.SwitchDriver, Packages: []string{"rtl8821cu-dkms"}, DriverBus: "USB", DriverID: "0BDA:C811", SourceDriver: "rtw88_8821cu", TargetDriver: "8821cu"}
 
-	if _, err := applyDriverSwitch(context.Background(), successfulSwitchRunner{}, request, []string{"6.12"}, modprobeDir, dracutDir, statePath, "boot-before", nil); err != nil {
+	if _, err := applyDriverSwitch(context.Background(), successfulSwitchRunner{}, request, []string{"6.12"}, modprobeDir, dracutDir, statePath, "boot-before", func() error { return nil }, nil); err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Stat(statePath); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("state mode=%v err=%v", info.Mode().Perm(), err)
+	}
+}
+
+func TestArmDriverRecoveryCreatesOnlyExactServiceLink(t *testing.T) {
+	root := t.TempDir()
+	definition := filepath.Join(root, "etc", "sv", "sysentra-driver-recovery")
+	enabled := filepath.Join(root, "etc", "runit", "runsvdir", "default", "sysentra-driver-recovery")
+	if err := os.MkdirAll(definition, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(enabled), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := armDriverRecovery(definition, enabled); err != nil {
+		t.Fatal(err)
+	}
+	target, err := os.Readlink(enabled)
+	if err != nil || target != definition {
+		t.Fatalf("target=%q err=%v", target, err)
+	}
+	if err := armDriverRecovery(definition, enabled); err != nil {
+		t.Fatalf("exact existing link rejected: %v", err)
+	}
+}
+
+func TestArmDriverRecoveryRefusesForeignEntry(t *testing.T) {
+	root := t.TempDir()
+	definition := filepath.Join(root, "definition")
+	enabled := filepath.Join(root, "enabled", "sysentra-driver-recovery")
+	if err := os.MkdirAll(definition, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(enabled), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(enabled, []byte("foreign"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := armDriverRecovery(definition, enabled); err == nil {
+		t.Fatal("foreign recovery entry was replaced")
+	}
+}
+
+func TestDisarmDriverRecoveryRemovesOnlyExactServiceLink(t *testing.T) {
+	root := t.TempDir()
+	definition := filepath.Join(root, "definition")
+	enabled := filepath.Join(root, "enabled", "sysentra-driver-recovery")
+	if err := os.MkdirAll(definition, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(enabled), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(definition, enabled); err != nil {
+		t.Fatal(err)
+	}
+	if err := disarmDriverRecovery(definition, enabled); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(enabled); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("recovery entry remains: %v", err)
+	}
+	if err := os.WriteFile(enabled, []byte("foreign"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := disarmDriverRecovery(definition, enabled); err == nil {
+		t.Fatal("foreign recovery entry was removed")
+	}
+}
+
+func TestFailedRecoveryArmingRollsBackStagedSwitch(t *testing.T) {
+	root := t.TempDir()
+	modprobeDir, dracutDir := filepath.Join(root, "modprobe.d"), filepath.Join(root, "dracut.conf.d")
+	for _, path := range []string{modprobeDir, dracutDir} {
+		if err := os.Mkdir(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	statePath := filepath.Join(root, "state", "driver-switch.json")
+	request := security.PackageRequest{Version: security.APIVersion, RequestID: "request-1234", Operation: security.SwitchDriver, Packages: []string{"rtl8821cu-dkms"}, DriverBus: "USB", DriverID: "0BDA:C811", SourceDriver: "rtw88_8821cu", TargetDriver: "8821cu"}
+
+	_, err := applyDriverSwitch(context.Background(), successfulSwitchRunner{}, request, []string{"6.12"}, modprobeDir, dracutDir, statePath, "boot-before", func() error { return errors.New("unavailable") }, nil)
+
+	if err == nil || !strings.Contains(err.Error(), "arm early driver recovery") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(statePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("state remains after rollback: %v", err)
 	}
 }
 

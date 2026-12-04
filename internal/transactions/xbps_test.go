@@ -209,7 +209,7 @@ func TestFailedDriverInitramfsRebuildRemovesStagedPolicy(t *testing.T) {
 	}
 	command := &failingDracutRunner{}
 	request := security.PackageRequest{SourceDriver: "rtw88_8821cu", TargetDriver: "8821cu"}
-	if _, err := applyDriverSwitch(context.Background(), command, request, nil, modprobeDir, dracutDir, filepath.Join(root, "driver-switch.json"), "boot-before", nil); err == nil {
+	if _, err := applyDriverSwitch(context.Background(), command, request, nil, modprobeDir, dracutDir, filepath.Join(root, "driver-switch.json"), "boot-before", func() error { return nil }, nil); err == nil {
 		t.Fatal("failed initramfs rebuild was accepted")
 	}
 	if command.calls != 2 {

@@ -197,13 +197,24 @@ func (a api) ChangeFirmware(sender dbus.Sender, payload string) (string, *dbus.E
 }
 
 func main() {
+	commands := runner.Exec{}
+	if len(os.Args) == 2 && os.Args[1] == "--recover-driver-switch" {
+		status, err := transactions.RecoverSystemDriverSwitch(context.Background(), commands)
+		if err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("driver switch recovery: %s", status)
+		return
+	}
+	if len(os.Args) != 1 {
+		log.Fatal("usage: sysentrad [--recover-driver-switch]")
+	}
 	connection, err := dbus.ConnectSystemBus()
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer connection.Close()
-	commands := runner.Exec{}
-	driverStatus, recoveryErr := transactions.ReconcileSystemDriverSwitch(context.Background(), commands)
+	driverStatus, recoveryErr := transactions.RecoverSystemDriverSwitch(context.Background(), commands)
 	if recoveryErr != nil {
 		driverStatus = "error: " + recoveryErr.Error()
 		log.Printf("driver switch recovery: %v", recoveryErr)

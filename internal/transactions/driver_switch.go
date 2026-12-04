@@ -21,6 +21,10 @@ const systemDriverSwitchState = "/var/lib/sysentra/driver-switch.json"
 
 const systemBootID = "/proc/sys/kernel/random/boot_id"
 
+const systemDriverRecoveryDefinition = "/etc/sv/sysentra-driver-recovery"
+
+const systemDriverRecoveryEnabled = "/etc/runit/runsvdir/default/sysentra-driver-recovery"
+
 type driverSwitchState struct {
 	Request security.PackageRequest `json:"request"`
 	BootID  string                  `json:"bootId"`
@@ -106,7 +110,7 @@ func writeExclusive(path string, contents []byte) error {
 	return err
 }
 
-func applyDriverSwitch(ctx context.Context, commandRunner runner.Runner, request security.PackageRequest, kernels []string, modprobeDir, dracutDir, statePath, bootID string, output func(string)) ([]string, error) {
+func applyDriverSwitch(ctx context.Context, commandRunner runner.Runner, request security.PackageRequest, kernels []string, modprobeDir, dracutDir, statePath, bootID string, armRecovery func() error, output func(string)) ([]string, error) {
 	paths, err := stageDriverSwitch(modprobeDir, dracutDir, request)
 	if err != nil {
 		return nil, err
@@ -119,18 +123,72 @@ func applyDriverSwitch(ctx context.Context, commandRunner runner.Runner, request
 	if rebuildErr == nil {
 		rebuildErr = verifyDriverSwitchInitramfs(ctx, commandRunner, kernels, driverSwitchModules(request))
 	}
+	stateWritten := false
 	if rebuildErr == nil {
 		rebuildErr = writeDriverSwitchState(statePath, request, bootID)
+		stateWritten = rebuildErr == nil
+	}
+	if rebuildErr == nil {
+		if armRecovery == nil {
+			rebuildErr = errors.New("early driver recovery is unavailable")
+		} else if err := armRecovery(); err != nil {
+			rebuildErr = fmt.Errorf("arm early driver recovery: %w", err)
+		}
 	}
 	if rebuildErr == nil {
 		return diagnostics, nil
 	}
+	var stateErr error
+	if stateWritten {
+		stateErr = removeDriverSwitchState(statePath)
+	}
 	rollbackErr := removeDriverSwitchFiles(paths, driverSwitchContents(request))
 	_, restoreErr := runCommand(ctx, commandRunner, dracut, []string{"--regenerate-all", "--force"}, output)
-	if rollbackErr != nil || restoreErr != nil {
-		return diagnostics, fmt.Errorf("stage driver switch: %w; rollback configuration: %v; restore initramfs: %v", rebuildErr, rollbackErr, restoreErr)
+	if stateErr != nil || rollbackErr != nil || restoreErr != nil {
+		return diagnostics, fmt.Errorf("stage driver switch: %w; remove recovery state: %v; rollback configuration: %v; restore initramfs: %v", rebuildErr, stateErr, rollbackErr, restoreErr)
 	}
 	return diagnostics, fmt.Errorf("stage driver switch: %w; staged configuration was rolled back", rebuildErr)
+}
+
+func armDriverRecovery(definition, enabled string) error {
+	definitionInfo, err := os.Lstat(definition)
+	if err != nil || !definitionInfo.IsDir() || definitionInfo.Mode()&os.ModeSymlink != 0 {
+		return errors.New("driver recovery service definition is unavailable")
+	}
+	parentInfo, err := os.Lstat(filepath.Dir(enabled))
+	if err != nil || !parentInfo.IsDir() || parentInfo.Mode()&os.ModeSymlink != 0 {
+		return errors.New("runit service directory is unavailable")
+	}
+	if target, err := os.Readlink(enabled); err == nil {
+		if target == definition {
+			return nil
+		}
+		return errors.New("driver recovery service entry has an unexpected target")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return errors.New("driver recovery service entry already exists")
+	}
+	if err := os.Symlink(definition, enabled); err != nil {
+		return err
+	}
+	if err := syncDirectory(filepath.Dir(enabled)); err != nil {
+		_ = os.Remove(enabled)
+		return err
+	}
+	return nil
+}
+
+func disarmDriverRecovery(definition, enabled string) error {
+	target, err := os.Readlink(enabled)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil || target != definition {
+		return errors.New("refusing to remove unexpected driver recovery service entry")
+	}
+	if err := os.Remove(enabled); err != nil {
+		return err
+	}
+	return syncDirectory(filepath.Dir(enabled))
 }
 
 func removeDriverSwitchFiles(paths []string, expected [][]byte) error {
@@ -379,4 +437,17 @@ func ReconcileSystemDriverSwitch(ctx context.Context, commandRunner runner.Runne
 		return "", fmt.Errorf("read boot ID: %w", err)
 	}
 	return reconcileDriverSwitch(ctx, commandRunner, "/sys", systemDriverSwitchState, "/etc/modprobe.d", "/etc/dracut.conf.d", strings.TrimSpace(string(bootID)))
+}
+
+func RecoverSystemDriverSwitch(ctx context.Context, commandRunner runner.Runner) (string, error) {
+	status, err := ReconcileSystemDriverSwitch(ctx, commandRunner)
+	if err != nil {
+		return status, err
+	}
+	if status == "none" || status == "confirmed" || status == "rolled-back" {
+		if err := disarmDriverRecovery(systemDriverRecoveryDefinition, systemDriverRecoveryEnabled); err != nil {
+			return status, fmt.Errorf("disarm early driver recovery: %w", err)
+		}
+	}
+	return status, nil
 }
