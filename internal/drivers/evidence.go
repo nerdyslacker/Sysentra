@@ -242,6 +242,12 @@ func firmwarePackage(device Device) string {
 		}
 		return map[string]string{"0BDA": "linux-firmware-network", "10EC": "linux-firmware-network", "168C": "linux-firmware-network", "8086": "linux-firmware-network"}[vendor]
 	}
+	if device.Category == "Bluetooth" {
+		if vendor == "0A5C" {
+			return "linux-firmware-broadcom"
+		}
+		return map[string]string{"0BDA": "linux-firmware-network", "0CF3": "linux-firmware-network", "0E8D": "linux-firmware-network", "8087": "linux-firmware-network"}[vendor]
+	}
 	return ""
 }
 

@@ -307,6 +307,41 @@ func TestAddsVoidFirmwareForDetectedWiFiVendor(t *testing.T) {
 	}
 }
 
+func TestAddsVoidFirmwareForDetectedBluetoothVendor(t *testing.T) {
+	tests := []struct {
+		id, packageName string
+	}{
+		{"8087:0AAA", "linux-firmware-network"},
+		{"0BDA:8771", "linux-firmware-network"},
+		{"0E8D:0608", "linux-firmware-network"},
+		{"0CF3:E300", "linux-firmware-network"},
+		{"0A5C:21E8", "linux-firmware-broadcom"},
+	}
+	for _, test := range tests {
+		t.Run(test.id, func(t *testing.T) {
+			command := evidenceRunner{"xbps-query -R -p pkgver " + test.packageName: {Stdout: []byte(test.packageName + "-20260810_1\n")}}
+			devices := []Device{{Bus: "USB", ID: test.id, Category: "Bluetooth", Driver: "btusb"}}
+
+			enrichVendorFirmware(context.Background(), command, devices)
+
+			if len(devices[0].Candidates) != 1 || devices[0].Candidates[0].Package != test.packageName || !devices[0].Candidates[0].CanInstall || devices[0].Candidates[0].CanRemove {
+				t.Fatalf("candidate = %#v", devices[0].Candidates)
+			}
+		})
+	}
+}
+
+func TestDoesNotGuessFirmwareForUnknownBluetoothVendor(t *testing.T) {
+	command := evidenceRunner{"xbps-query -R -p pkgver linux-firmware-network": {Stdout: []byte("linux-firmware-network-20260810_1\n")}}
+	devices := []Device{{Bus: "USB", ID: "FFFF:0001", Category: "Bluetooth", Driver: "btusb"}}
+
+	enrichVendorFirmware(context.Background(), command, devices)
+
+	if len(devices[0].Candidates) != 0 {
+		t.Fatalf("candidates = %#v", devices[0].Candidates)
+	}
+}
+
 func TestVendorFirmwareDoesNotDuplicateExactRecommendation(t *testing.T) {
 	command := evidenceRunner{
 		"xbps-query -R -p pkgver linux-firmware-network": {Stdout: []byte("linux-firmware-network-20260810_1\n")},
