@@ -2,11 +2,13 @@ package transactions
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"sysentra/internal/drivers"
 	"sysentra/internal/runner"
@@ -14,6 +16,15 @@ import (
 )
 
 const dracut = "/usr/bin/dracut"
+
+const systemDriverSwitchState = "/var/lib/sysentra/driver-switch.json"
+
+const systemBootID = "/proc/sys/kernel/random/boot_id"
+
+type driverSwitchState struct {
+	Request security.PackageRequest `json:"request"`
+	BootID  string                  `json:"bootId"`
+}
 
 func validateDriverSwitchHardware(root string, request security.PackageRequest) error {
 	if !drivers.SupportedSwitch(request.DriverBus, request.DriverID, request.SourceDriver, request.TargetDriver, request.Packages[0]) {
@@ -43,15 +54,11 @@ func stageDriverSwitch(modprobeDir, dracutDir string, request security.PackageRe
 			return nil, err
 		}
 	}
-	name := "90-sysentra-driver-" + normalizeModuleName(request.TargetDriver) + ".conf"
-	paths := []string{filepath.Join(modprobeDir, name), filepath.Join(dracutDir, name)}
-	contents := [][]byte{
-		[]byte("# Managed by Sysentra.\nblacklist " + request.SourceDriver + "\n"),
-		[]byte("# Managed by Sysentra.\nforce_drivers+=\" " + request.TargetDriver + " \"\n"),
-	}
+	paths := driverSwitchPaths(modprobeDir, dracutDir, request.TargetDriver)
+	contents := driverSwitchContents(request)
 	for index, path := range paths {
 		if err := writeExclusive(path, contents[index]); err != nil {
-			_ = removeDriverSwitchFiles(paths[:index])
+			_ = removeDriverSwitchFiles(paths[:index], contents[:index])
 			return nil, fmt.Errorf("stage driver configuration: %w", err)
 		}
 	}
@@ -110,7 +117,7 @@ func writeExclusive(path string, contents []byte) error {
 	return err
 }
 
-func applyDriverSwitch(ctx context.Context, commandRunner runner.Runner, request security.PackageRequest, kernels []string, modprobeDir, dracutDir string, output func(string)) ([]string, error) {
+func applyDriverSwitch(ctx context.Context, commandRunner runner.Runner, request security.PackageRequest, kernels []string, modprobeDir, dracutDir, statePath, bootID string, output func(string)) ([]string, error) {
 	paths, err := stageDriverSwitch(modprobeDir, dracutDir, request)
 	if err != nil {
 		return nil, err
@@ -121,9 +128,12 @@ func applyDriverSwitch(ctx context.Context, commandRunner runner.Runner, request
 		rebuildErr = verifyInstalledDriverPackages(ctx, commandRunner, request.Packages, []string{request.TargetDriver}, kernels, map[string]bool{normalizeModuleName(request.TargetDriver): true})
 	}
 	if rebuildErr == nil {
+		rebuildErr = writeDriverSwitchState(statePath, request, bootID)
+	}
+	if rebuildErr == nil {
 		return diagnostics, nil
 	}
-	rollbackErr := removeDriverSwitchFiles(paths)
+	rollbackErr := removeDriverSwitchFiles(paths, driverSwitchContents(request))
 	_, restoreErr := runCommand(ctx, commandRunner, dracut, []string{"--regenerate-all", "--force"}, output)
 	if rollbackErr != nil || restoreErr != nil {
 		return diagnostics, fmt.Errorf("stage driver switch: %w; rollback configuration: %v; restore initramfs: %v", rebuildErr, rollbackErr, restoreErr)
@@ -131,15 +141,9 @@ func applyDriverSwitch(ctx context.Context, commandRunner runner.Runner, request
 	return diagnostics, fmt.Errorf("stage driver switch: %w; staged configuration was rolled back", rebuildErr)
 }
 
-func removeDriverSwitchFiles(paths []string) error {
-	for _, path := range paths {
-		contents, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		if !strings.HasPrefix(string(contents), "# Managed by Sysentra.\n") {
-			return fmt.Errorf("refusing to remove modified configuration %s", path)
-		}
+func removeDriverSwitchFiles(paths []string, expected [][]byte) error {
+	if err := validateDriverSwitchFiles(paths, expected); err != nil {
+		return fmt.Errorf("refusing to remove driver policy: %w", err)
 	}
 	for _, path := range paths {
 		if err := os.Remove(path); err != nil {
@@ -147,4 +151,186 @@ func removeDriverSwitchFiles(paths []string) error {
 		}
 	}
 	return nil
+}
+
+func driverSwitchPaths(modprobeDir, dracutDir, target string) []string {
+	name := "90-sysentra-driver-" + normalizeModuleName(target) + ".conf"
+	return []string{filepath.Join(modprobeDir, name), filepath.Join(dracutDir, name)}
+}
+
+func driverSwitchContents(request security.PackageRequest) [][]byte {
+	return [][]byte{
+		[]byte("# Managed by Sysentra.\nblacklist " + request.SourceDriver + "\n"),
+		[]byte("# Managed by Sysentra.\nforce_drivers+=\" " + request.TargetDriver + " \"\n"),
+	}
+}
+
+func writeDriverSwitchState(path string, request security.PackageRequest, bootID string) error {
+	if err := request.Validate(); err != nil || !drivers.SupportedSwitch(request.DriverBus, request.DriverID, request.SourceDriver, request.TargetDriver, request.Packages[0]) {
+		return errors.New("refusing invalid driver switch state")
+	}
+	if strings.TrimSpace(bootID) == "" {
+		return errors.New("refusing driver switch state without a boot ID")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	info, err := os.Lstat(filepath.Dir(path))
+	if err != nil {
+		return errors.New("driver switch state directory is unsafe")
+	}
+	stat, owned := info.Sys().(*syscall.Stat_t)
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o022 != 0 || !owned || stat.Uid != uint32(os.Geteuid()) {
+		return errors.New("driver switch state directory is unsafe")
+	}
+	data, err := json.Marshal(driverSwitchState{Request: request, BootID: bootID})
+	if err != nil {
+		return err
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err = file.Write(data); err == nil {
+		err = file.Sync()
+	}
+	closeErr := file.Close()
+	if err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	if closeErr != nil {
+		_ = os.Remove(path)
+		return closeErr
+	}
+	if err := syncDirectory(filepath.Dir(path)); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	return nil
+}
+
+func reconcileDriverSwitch(ctx context.Context, commandRunner runner.Runner, sysRoot, statePath, modprobeDir, dracutDir, bootID string) (string, error) {
+	info, statErr := os.Lstat(statePath)
+	if errors.Is(statErr, os.ErrNotExist) {
+		return "none", nil
+	}
+	if statErr != nil {
+		return "", errors.New("pending driver switch state is unsafe")
+	}
+	stat, owned := info.Sys().(*syscall.Stat_t)
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 || !owned || stat.Uid != uint32(os.Geteuid()) {
+		return "", errors.New("pending driver switch state is unsafe")
+	}
+	data, err := os.ReadFile(statePath)
+	if err != nil {
+		return "", err
+	}
+	var state driverSwitchState
+	if err := json.Unmarshal(data, &state); err != nil || state.Request.Validate() != nil || strings.TrimSpace(state.BootID) == "" || !drivers.SupportedSwitch(state.Request.DriverBus, state.Request.DriverID, state.Request.SourceDriver, state.Request.TargetDriver, state.Request.Packages[0]) {
+		return "", errors.New("invalid pending driver switch state")
+	}
+	if state.BootID == bootID {
+		return "pending-restart", nil
+	}
+	request := state.Request
+	bound, present := exactUSBDriverBinding(sysRoot, request.DriverID)
+	if !present || bound == "" {
+		return "pending", nil
+	}
+	paths := driverSwitchPaths(modprobeDir, dracutDir, request.TargetDriver)
+	if err := validateDriverSwitchFiles(paths, driverSwitchContents(request)); err != nil {
+		return "", err
+	}
+	if driverContainsModule(bound, request.TargetDriver) {
+		if err := removeDriverSwitchState(statePath); err != nil {
+			return "", err
+		}
+		return "confirmed", nil
+	}
+	if err := removeDriverSwitchFiles(paths, driverSwitchContents(request)); err != nil {
+		return "", err
+	}
+	if _, err := runCommand(ctx, commandRunner, dracut, []string{"--regenerate-all", "--force"}, nil); err != nil {
+		_, restoreErr := stageDriverSwitch(modprobeDir, dracutDir, request)
+		return "", fmt.Errorf("restore previous driver initramfs: %w; restore staged policy: %v", err, restoreErr)
+	}
+	if err := removeDriverSwitchState(statePath); err != nil {
+		return "", err
+	}
+	return "rolled-back", nil
+}
+
+func removeDriverSwitchState(path string) error {
+	if err := os.Remove(path); err != nil {
+		return err
+	}
+	return syncDirectory(filepath.Dir(path))
+}
+
+func syncDirectory(path string) error {
+	directory, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	err = directory.Sync()
+	closeErr := directory.Close()
+	if err != nil {
+		return err
+	}
+	return closeErr
+}
+
+func validateDriverSwitchFiles(paths []string, expected [][]byte) error {
+	if len(paths) != len(expected) {
+		return errors.New("invalid driver policy validation request")
+	}
+	for index, path := range paths {
+		contents, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if string(contents) != string(expected[index]) {
+			return fmt.Errorf("driver switch configuration %s was modified", path)
+		}
+	}
+	return nil
+}
+
+func exactUSBDriverBinding(root, id string) (string, bool) {
+	devices, _ := filepath.Glob(filepath.Join(root, "bus", "usb", "devices", "*"))
+	for _, device := range devices {
+		vendor, vendorErr := os.ReadFile(filepath.Join(device, "idVendor"))
+		product, productErr := os.ReadFile(filepath.Join(device, "idProduct"))
+		if vendorErr != nil || productErr != nil || strings.ToUpper(strings.TrimSpace(string(vendor))+":"+strings.TrimSpace(string(product))) != id {
+			continue
+		}
+		var modules []string
+		interfaces, _ := filepath.Glob(device + ":*")
+		for _, intf := range interfaces {
+			if target, err := filepath.EvalSymlinks(filepath.Join(intf, "driver")); err == nil {
+				modules = append(modules, filepath.Base(target))
+			}
+		}
+		return strings.Join(modules, ","), true
+	}
+	return "", false
+}
+
+func driverContainsModule(drivers, module string) bool {
+	wanted := normalizeModuleName(module)
+	for _, current := range strings.Split(drivers, ",") {
+		if normalizeModuleName(current) == wanted {
+			return true
+		}
+	}
+	return false
+}
+
+func ReconcileSystemDriverSwitch(ctx context.Context, commandRunner runner.Runner) (string, error) {
+	bootID, err := os.ReadFile(systemBootID)
+	if err != nil {
+		return "", fmt.Errorf("read boot ID: %w", err)
+	}
+	return reconcileDriverSwitch(ctx, commandRunner, "/sys", systemDriverSwitchState, "/etc/modprobe.d", "/etc/dracut.conf.d", strings.TrimSpace(string(bootID)))
 }

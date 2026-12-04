@@ -199,6 +199,11 @@ func main() {
 	}
 	defer connection.Close()
 	commands := runner.Exec{}
+	if result, err := transactions.ReconcileSystemDriverSwitch(context.Background(), commands); err != nil {
+		log.Printf("driver switch recovery: %v", err)
+	} else if result != "none" {
+		log.Printf("driver switch recovery: %s", result)
+	}
 	authorizer := security.NewPolkitAuthorizer(connection)
 	packageService := daemon.NewService(authorizer, transactions.NewSystemXBPSPlanner(commands), transactions.NewSystemXBPSExecutor(commands), daemon.NewJSONAuditSink(os.Stdout))
 	serviceInventory := services.NewInventory(commands, services.DefinitionsDir, services.EnabledDir, "/proc")

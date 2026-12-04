@@ -1,0 +1,198 @@
+package transactions
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"sysentra/internal/runner"
+	"sysentra/internal/security"
+)
+
+type reconcileRunner struct{ dracutCalls int }
+
+func (r *reconcileRunner) Run(_ context.Context, name string, args ...string) (runner.Result, error) {
+	if name != dracut {
+		return runner.Result{}, errors.New("unexpected command")
+	}
+	r.dracutCalls++
+	return runner.Result{}, nil
+}
+
+type successfulSwitchRunner struct{}
+
+func (successfulSwitchRunner) Run(_ context.Context, name string, args ...string) (runner.Result, error) {
+	switch name {
+	case dracut:
+		return runner.Result{}, nil
+	case xbpsQuery:
+		return runner.Result{Stdout: []byte("/usr/src/rtl8821cu-5.12/dkms.conf\n")}, nil
+	case dkms:
+		return runner.Result{Stdout: []byte("rtl8821cu/5.12, 6.12, x86_64: installed\n")}, nil
+	case modinfo:
+		return runner.Result{Stdout: []byte("/usr/lib/modules/6.12/updates/dkms/8821cu.ko.zst\n")}, nil
+	case lsinitrd:
+		return runner.Result{Stdout: []byte("usr/lib/modules/6.12/updates/dkms/8821cu.ko.zst\n")}, nil
+	default:
+		return runner.Result{}, errors.New("unexpected command")
+	}
+}
+
+func TestApplyDriverSwitchPersistsRestartVerification(t *testing.T) {
+	root := t.TempDir()
+	modprobeDir, dracutDir := filepath.Join(root, "modprobe.d"), filepath.Join(root, "dracut.conf.d")
+	for _, path := range []string{modprobeDir, dracutDir} {
+		if err := os.Mkdir(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	statePath := filepath.Join(root, "state", "driver-switch.json")
+	request := security.PackageRequest{Version: security.APIVersion, RequestID: "request-1234", Operation: security.SwitchDriver, Packages: []string{"rtl8821cu-dkms"}, DriverBus: "USB", DriverID: "0BDA:C811", SourceDriver: "rtw88_8821cu", TargetDriver: "8821cu"}
+
+	if _, err := applyDriverSwitch(context.Background(), successfulSwitchRunner{}, request, []string{"6.12"}, modprobeDir, dracutDir, statePath, "boot-before", nil); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(statePath); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("state mode=%v err=%v", info.Mode().Perm(), err)
+	}
+}
+
+func TestReconcileDriverSwitchConfirmsTargetBinding(t *testing.T) {
+	root, statePath, modprobeDir, dracutDir, request := driverSwitchFixture(t, "8821cu")
+	command := &reconcileRunner{}
+
+	result, err := reconcileDriverSwitch(context.Background(), command, root, statePath, modprobeDir, dracutDir, "boot-after")
+
+	if err != nil || result != "confirmed" || command.dracutCalls != 0 {
+		t.Fatalf("result=%q calls=%d err=%v", result, command.dracutCalls, err)
+	}
+	if _, err := os.Stat(statePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("state still exists: %v", err)
+	}
+	for _, path := range driverSwitchPaths(modprobeDir, dracutDir, request.TargetDriver) {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("policy removed after successful activation: %v", err)
+		}
+	}
+}
+
+func TestReconcileDriverSwitchRollsBackOriginalBinding(t *testing.T) {
+	root, statePath, modprobeDir, dracutDir, request := driverSwitchFixture(t, "rtw88_8821cu")
+	command := &reconcileRunner{}
+
+	result, err := reconcileDriverSwitch(context.Background(), command, root, statePath, modprobeDir, dracutDir, "boot-after")
+
+	if err != nil || result != "rolled-back" || command.dracutCalls != 1 {
+		t.Fatalf("result=%q calls=%d err=%v", result, command.dracutCalls, err)
+	}
+	if _, err := os.Stat(statePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("state still exists: %v", err)
+	}
+	for _, path := range driverSwitchPaths(modprobeDir, dracutDir, request.TargetDriver) {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("policy still exists: %v", err)
+		}
+	}
+}
+
+func TestReconcileDriverSwitchWaitsForAbsentDevice(t *testing.T) {
+	root, statePath, modprobeDir, dracutDir, _ := driverSwitchFixture(t, "")
+	command := &reconcileRunner{}
+
+	result, err := reconcileDriverSwitch(context.Background(), command, root, statePath, modprobeDir, dracutDir, "boot-after")
+
+	if err != nil || result != "pending" || command.dracutCalls != 0 {
+		t.Fatalf("result=%q calls=%d err=%v", result, command.dracutCalls, err)
+	}
+	if _, err := os.Stat(statePath); err != nil {
+		t.Fatalf("pending state removed: %v", err)
+	}
+}
+
+func TestReconcileDriverSwitchWaitsForUnboundDevice(t *testing.T) {
+	root, statePath, modprobeDir, dracutDir, _ := driverSwitchFixture(t, "")
+	device := filepath.Join(root, "bus", "usb", "devices", "1-2")
+	if err := os.MkdirAll(device, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{"idVendor": "0bda\n", "idProduct": "c811\n"} {
+		if err := os.WriteFile(filepath.Join(device, name), []byte(value), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	command := &reconcileRunner{}
+
+	result, err := reconcileDriverSwitch(context.Background(), command, root, statePath, modprobeDir, dracutDir, "boot-after")
+
+	if err != nil || result != "pending" || command.dracutCalls != 0 {
+		t.Fatalf("result=%q calls=%d err=%v", result, command.dracutCalls, err)
+	}
+}
+
+func TestReconcileDriverSwitchWaitsForActualRestart(t *testing.T) {
+	root, statePath, modprobeDir, dracutDir, _ := driverSwitchFixture(t, "rtw88_8821cu")
+	command := &reconcileRunner{}
+
+	result, err := reconcileDriverSwitch(context.Background(), command, root, statePath, modprobeDir, dracutDir, "boot-before")
+
+	if err != nil || result != "pending-restart" || command.dracutCalls != 0 {
+		t.Fatalf("result=%q calls=%d err=%v", result, command.dracutCalls, err)
+	}
+	if _, err := os.Stat(statePath); err != nil {
+		t.Fatalf("pending state removed: %v", err)
+	}
+}
+
+func TestReconcileDriverSwitchRefusesModifiedPolicy(t *testing.T) {
+	root, statePath, modprobeDir, dracutDir, request := driverSwitchFixture(t, "rtw88_8821cu")
+	if err := os.WriteFile(driverSwitchPaths(modprobeDir, dracutDir, request.TargetDriver)[0], []byte("# changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	command := &reconcileRunner{}
+
+	if _, err := reconcileDriverSwitch(context.Background(), command, root, statePath, modprobeDir, dracutDir, "boot-after"); err == nil || command.dracutCalls != 0 {
+		t.Fatalf("modified policy accepted: calls=%d err=%v", command.dracutCalls, err)
+	}
+	if _, err := os.Stat(statePath); err != nil {
+		t.Fatalf("state removed after refusal: %v", err)
+	}
+}
+
+func driverSwitchFixture(t *testing.T, boundDriver string) (string, string, string, string, security.PackageRequest) {
+	t.Helper()
+	root := t.TempDir()
+	statePath := filepath.Join(root, "var", "lib", "sysentra", "driver-switch.json")
+	modprobeDir := filepath.Join(root, "etc", "modprobe.d")
+	dracutDir := filepath.Join(root, "etc", "dracut.conf.d")
+	if err := os.Mkdir(filepath.Join(root, "etc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	request := security.PackageRequest{Version: security.APIVersion, RequestID: "request-1234", Operation: security.SwitchDriver, Packages: []string{"rtl8821cu-dkms"}, DriverBus: "USB", DriverID: "0BDA:C811", SourceDriver: "rtw88_8821cu", TargetDriver: "8821cu"}
+	if _, err := stageDriverSwitch(modprobeDir, dracutDir, request); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDriverSwitchState(statePath, request, "boot-before"); err != nil {
+		t.Fatal(err)
+	}
+	if boundDriver != "" {
+		device := filepath.Join(root, "bus", "usb", "devices", "1-2")
+		intf := device + ":1.0"
+		driver := filepath.Join(root, "bus", "usb", "drivers", boundDriver)
+		for _, path := range []string{device, intf, driver} {
+			if err := os.MkdirAll(path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for name, value := range map[string]string{"idVendor": "0bda\n", "idProduct": "c811\n"} {
+			if err := os.WriteFile(filepath.Join(device, name), []byte(value), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Symlink(driver, filepath.Join(intf, "driver")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root, statePath, modprobeDir, dracutDir, request
+}

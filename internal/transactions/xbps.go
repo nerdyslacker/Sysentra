@@ -61,6 +61,8 @@ type XBPSExecutor struct {
 	sysRoot     string
 	modprobeDir string
 	dracutDir   string
+	driverState string
+	bootIDPath  string
 }
 
 func NewSystemXBPSPlanner(commandRunner runner.Runner) *XBPSPlanner {
@@ -68,7 +70,7 @@ func NewSystemXBPSPlanner(commandRunner runner.Runner) *XBPSPlanner {
 }
 
 func NewSystemXBPSExecutor(commandRunner runner.Runner) *XBPSExecutor {
-	return &XBPSExecutor{runner: commandRunner, fingerprint: systemPackageFingerprint, now: time.Now, lockPath: "/run/lock/sysentra-xbps.lock", cacheDir: xbpsCache, modulesRoot: "/usr/lib/modules", sysRoot: "/sys", modprobeDir: "/etc/modprobe.d", dracutDir: "/etc/dracut.conf.d"}
+	return &XBPSExecutor{runner: commandRunner, fingerprint: systemPackageFingerprint, now: time.Now, lockPath: "/run/lock/sysentra-xbps.lock", cacheDir: xbpsCache, modulesRoot: "/usr/lib/modules", sysRoot: "/sys", modprobeDir: "/etc/modprobe.d", dracutDir: "/etc/dracut.conf.d", driverState: systemDriverSwitchState, bootIDPath: systemBootID}
 }
 
 func (e *XBPSExecutor) Commit(ctx context.Context, plan Plan) (Result, error) {
@@ -138,7 +140,11 @@ func (e *XBPSExecutor) commit(ctx context.Context, plan Plan, output func(string
 		if err := validateDriverSwitchHardware(e.sysRoot, plan.Request); err != nil {
 			return Result{}, fmt.Errorf("recheck driver binding before staging: %w", err)
 		}
-		diagnostics, err := applyDriverSwitch(ctx, e.runner, plan.Request, kernels, e.modprobeDir, e.dracutDir, output)
+		bootID, err := os.ReadFile(e.bootIDPath)
+		if err != nil {
+			return Result{}, fmt.Errorf("read boot ID before staging: %w", err)
+		}
+		diagnostics, err := applyDriverSwitch(ctx, e.runner, plan.Request, kernels, e.modprobeDir, e.dracutDir, e.driverState, strings.TrimSpace(string(bootID)), output)
 		if err != nil {
 			return Result{}, err
 		}
