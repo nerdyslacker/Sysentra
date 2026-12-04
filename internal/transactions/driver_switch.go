@@ -26,8 +26,10 @@ const systemDriverRecoveryDefinition = "/etc/sv/sysentra-driver-recovery"
 const systemDriverRecoveryEnabled = "/etc/runit/runsvdir/default/sysentra-driver-recovery"
 
 type driverSwitchState struct {
-	Request security.PackageRequest `json:"request"`
-	BootID  string                  `json:"bootId"`
+	Request            security.PackageRequest `json:"request"`
+	BootID             string                  `json:"bootId"`
+	RollbackRepository string                  `json:"rollbackRepository,omitempty"`
+	RollbackPackages   []string                `json:"rollbackPackages,omitempty"`
 }
 
 func validateDriverSwitchHardware(root string, request security.PackageRequest) error {
@@ -110,7 +112,7 @@ func writeExclusive(path string, contents []byte) error {
 	return err
 }
 
-func applyDriverSwitch(ctx context.Context, commandRunner runner.Runner, request security.PackageRequest, kernels []string, modprobeDir, dracutDir, statePath, bootID string, armRecovery func() error, output func(string)) ([]string, error) {
+func applyDriverSwitch(ctx context.Context, commandRunner runner.Runner, request security.PackageRequest, kernels []string, modprobeDir, dracutDir, statePath, bootID string, armRecovery func() error, output func(string), rollback ...driverPackageRollback) ([]string, error) {
 	paths, err := stageDriverSwitch(modprobeDir, dracutDir, request)
 	if err != nil {
 		return nil, err
@@ -125,7 +127,7 @@ func applyDriverSwitch(ctx context.Context, commandRunner runner.Runner, request
 	}
 	stateWritten := false
 	if rebuildErr == nil {
-		rebuildErr = writeDriverSwitchState(statePath, request, bootID)
+		rebuildErr = writeDriverSwitchState(statePath, request, bootID, rollback...)
 		stateWritten = rebuildErr == nil
 	}
 	if rebuildErr == nil {
@@ -244,7 +246,7 @@ func verifyDriverSwitchInitramfs(ctx context.Context, commandRunner runner.Runne
 	return nil
 }
 
-func writeDriverSwitchState(path string, request security.PackageRequest, bootID string) error {
+func writeDriverSwitchState(path string, request security.PackageRequest, bootID string, rollback ...driverPackageRollback) error {
 	if err := request.Validate(); err != nil || !drivers.SupportedSwitch(request.DriverBus, request.DriverID, request.SourceDriver, request.TargetDriver, request.Packages[0]) {
 		return errors.New("refusing invalid driver switch state")
 	}
@@ -262,7 +264,15 @@ func writeDriverSwitchState(path string, request security.PackageRequest, bootID
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o022 != 0 || !owned || stat.Uid != uint32(os.Geteuid()) {
 		return errors.New("driver switch state directory is unsafe")
 	}
-	data, err := json.Marshal(driverSwitchState{Request: request, BootID: bootID})
+	state := driverSwitchState{Request: request, BootID: bootID}
+	if len(rollback) > 0 {
+		state.RollbackRepository = rollback[0].repository
+		state.RollbackPackages = append([]string(nil), rollback[0].packages...)
+		if _, err := driverRollbackFromState(path, state); err != nil {
+			return err
+		}
+	}
+	data, err := json.Marshal(state)
 	if err != nil {
 		return err
 	}
@@ -309,6 +319,10 @@ func reconcileDriverSwitch(ctx context.Context, commandRunner runner.Runner, sys
 	if err := json.Unmarshal(data, &state); err != nil || state.Request.Validate() != nil || strings.TrimSpace(state.BootID) == "" || !drivers.SupportedSwitch(state.Request.DriverBus, state.Request.DriverID, state.Request.SourceDriver, state.Request.TargetDriver, state.Request.Packages[0]) {
 		return "", errors.New("invalid pending driver switch state")
 	}
+	rollback, err := driverRollbackFromState(statePath, state)
+	if err != nil {
+		return "", err
+	}
 	if state.BootID == bootID {
 		return "pending-restart", nil
 	}
@@ -322,10 +336,16 @@ func reconcileDriverSwitch(ctx context.Context, commandRunner runner.Runner, sys
 		return "", err
 	}
 	if driverContainsModule(bound, request.TargetDriver) {
+		if err := removeDriverPackageRollback(statePath, rollback); err != nil {
+			return "", err
+		}
 		if err := removeDriverSwitchState(statePath); err != nil {
 			return "", err
 		}
 		return "confirmed", nil
+	}
+	if err := rollback.Restore(ctx, commandRunner, nil); err != nil {
+		return "", err
 	}
 	if err := removeDriverSwitchFiles(paths, driverSwitchContents(request)); err != nil {
 		return "", err
@@ -334,10 +354,49 @@ func reconcileDriverSwitch(ctx context.Context, commandRunner runner.Runner, sys
 		_, restoreErr := stageDriverSwitch(modprobeDir, dracutDir, request)
 		return "", fmt.Errorf("restore previous driver initramfs: %w; restore staged policy: %v", err, restoreErr)
 	}
+	if err := removeDriverPackageRollback(statePath, rollback); err != nil {
+		return "", err
+	}
 	if err := removeDriverSwitchState(statePath); err != nil {
 		return "", err
 	}
 	return "rolled-back", nil
+}
+
+func driverRollbackFromState(statePath string, state driverSwitchState) (driverPackageRollback, error) {
+	if state.RollbackRepository == "" && len(state.RollbackPackages) == 0 {
+		return driverPackageRollback{}, nil
+	}
+	clean := filepath.Clean(state.RollbackRepository)
+	if len(state.RollbackPackages) == 0 || filepath.Dir(clean) != filepath.Clean(filepath.Dir(statePath)) || !strings.HasPrefix(filepath.Base(clean), "sysentra-driver-rollback-") {
+		return driverPackageRollback{}, errors.New("invalid driver rollback state")
+	}
+	info, err := os.Lstat(clean)
+	if err != nil {
+		return driverPackageRollback{}, errors.New("driver rollback repository is unavailable")
+	}
+	stat, owned := info.Sys().(*syscall.Stat_t)
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 || !owned || stat.Uid != uint32(os.Geteuid()) {
+		return driverPackageRollback{}, errors.New("driver rollback repository is unsafe")
+	}
+	seen := map[string]bool{}
+	for _, pkgver := range state.RollbackPackages {
+		if _, _, ok := splitPackageVersion(pkgver); !ok || seen[pkgver] {
+			return driverPackageRollback{}, errors.New("invalid driver rollback package")
+		}
+		seen[pkgver] = true
+	}
+	return driverPackageRollback{repository: clean, packages: append([]string(nil), state.RollbackPackages...)}, nil
+}
+
+func removeDriverPackageRollback(statePath string, rollback driverPackageRollback) error {
+	if rollback.repository == "" {
+		return nil
+	}
+	if err := os.RemoveAll(rollback.repository); err != nil {
+		return err
+	}
+	return syncDirectory(filepath.Dir(statePath))
 }
 
 func removeDriverSwitchState(path string) error {

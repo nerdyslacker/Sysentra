@@ -81,6 +81,15 @@ func (r driverPackageRollback) Restore(ctx context.Context, command runner.Runne
 	if err != nil {
 		return fmt.Errorf("restore previous driver packages: %w: %s", err, strings.TrimSpace(string(result.Stderr)))
 	}
+	for _, pkgver := range r.packages {
+		name, version, ok := splitPackageVersion(pkgver)
+		if !ok {
+			return fmt.Errorf("invalid rollback package %s", pkgver)
+		}
+		if err := verifyInstalledPackage(ctx, command, name, version); err != nil {
+			return fmt.Errorf("verify restored driver package: %w", err)
+		}
+	}
 	return nil
 }
 

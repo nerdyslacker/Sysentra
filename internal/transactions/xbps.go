@@ -128,12 +128,17 @@ func (e *XBPSExecutor) commit(ctx context.Context, plan Plan, output func(string
 		return Result{}, err
 	}
 	var driverRollback driverPackageRollback
+	persistDriverRollback := false
 	if plan.Request.Operation == security.SwitchDriver {
 		driverRollback, err = prepareDriverPackageRollback(ctx, e.runner, e.cacheDir, e.driverRollbackDir, plan.Changes, output)
 		if err != nil {
 			return Result{}, fmt.Errorf("prepare driver rollback: %w", err)
 		}
-		defer driverRollback.Cleanup()
+		defer func() {
+			if !persistDriverRollback {
+				driverRollback.Cleanup()
+			}
+		}()
 	}
 	commandResult, err := runCommand(ctx, e.runner, name, args, output)
 	if err != nil {
@@ -156,10 +161,11 @@ func (e *XBPSExecutor) commit(ctx context.Context, plan Plan, output func(string
 		if err != nil {
 			return Result{}, restoreDriverPackages(ctx, e.runner, driverRollback, fmt.Errorf("read boot ID before staging: %w", err), output)
 		}
-		diagnostics, err := applyDriverSwitch(ctx, e.runner, plan.Request, kernels, e.modprobeDir, e.dracutDir, e.driverState, strings.TrimSpace(string(bootID)), e.armDriverRecovery, output)
+		diagnostics, err := applyDriverSwitch(ctx, e.runner, plan.Request, kernels, e.modprobeDir, e.dracutDir, e.driverState, strings.TrimSpace(string(bootID)), e.armDriverRecovery, output, driverRollback)
 		if err != nil {
 			return Result{}, restoreDriverPackages(ctx, e.runner, driverRollback, err, output)
 		}
+		persistDriverRollback = driverRollback.repository != ""
 		return Result{RequestID: plan.Request.RequestID, Operation: plan.Request.Operation, Diagnostics: append(boundedLines(commandResult.Stdout, commandResult.Stderr), diagnostics...)}, nil
 	}
 	if len(plan.Request.DriverModules) != 0 && (plan.Request.Operation == security.Install || plan.Request.Operation == security.Update) {

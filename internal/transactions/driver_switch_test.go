@@ -22,6 +22,19 @@ func (r *reconcileRunner) Run(_ context.Context, name string, args ...string) (r
 	return runner.Result{}, nil
 }
 
+type packageRollbackReconcileRunner struct{ calls []string }
+
+func (r *packageRollbackReconcileRunner) Run(_ context.Context, name string, args ...string) (runner.Result, error) {
+	r.calls = append(r.calls, name+" "+strings.Join(args, " "))
+	if name == xbpsInstall || name == dracut {
+		return runner.Result{}, nil
+	}
+	if name == xbpsQuery {
+		return runner.Result{Stdout: []byte("rtl8821cu-dkms-5.12_1\n")}, nil
+	}
+	return runner.Result{}, errors.New("unexpected command")
+}
+
 type successfulSwitchRunner struct{}
 
 func (successfulSwitchRunner) Run(_ context.Context, name string, args ...string) (runner.Result, error) {
@@ -185,6 +198,59 @@ func TestReconcileDriverSwitchRollsBackOriginalBinding(t *testing.T) {
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("policy still exists: %v", err)
 		}
+	}
+}
+
+func TestReconcileDriverSwitchRestoresRemovedPackagesAfterRestart(t *testing.T) {
+	root, statePath, modprobeDir, dracutDir, request := driverSwitchFixture(t, "rtw88_8821cu")
+	rollbackRepository := filepath.Join(filepath.Dir(statePath), "sysentra-driver-rollback-test")
+	if err := os.Mkdir(rollbackRepository, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(statePath); err != nil {
+		t.Fatal(err)
+	}
+	rollback := driverPackageRollback{repository: rollbackRepository, packages: []string{"rtl8821cu-dkms-5.12_1"}}
+	if err := writeDriverSwitchState(statePath, request, "boot-before", rollback); err != nil {
+		t.Fatal(err)
+	}
+	command := &packageRollbackReconcileRunner{}
+
+	result, err := reconcileDriverSwitch(context.Background(), command, root, statePath, modprobeDir, dracutDir, "boot-after")
+
+	if err != nil || result != "rolled-back" {
+		t.Fatalf("result=%q err=%v", result, err)
+	}
+	wantInstall := xbpsInstall + " --yes --repository " + rollbackRepository + " --force rtl8821cu-dkms-5.12_1"
+	if len(command.calls) != 3 || command.calls[0] != wantInstall || command.calls[1] != xbpsQuery+" --property pkgver rtl8821cu-dkms" || !strings.HasPrefix(command.calls[2], dracut+" ") {
+		t.Fatalf("calls = %#v", command.calls)
+	}
+	if _, err := os.Stat(rollbackRepository); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("rollback repository remains: %v", err)
+	}
+}
+
+func TestReconcileDriverSwitchDeletesRollbackRepositoryAfterSuccess(t *testing.T) {
+	root, statePath, modprobeDir, dracutDir, request := driverSwitchFixture(t, "8821cu")
+	rollbackRepository := filepath.Join(filepath.Dir(statePath), "sysentra-driver-rollback-test")
+	if err := os.Mkdir(rollbackRepository, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(statePath); err != nil {
+		t.Fatal(err)
+	}
+	rollback := driverPackageRollback{repository: rollbackRepository, packages: []string{"rtl8821cu-dkms-5.12_1"}}
+	if err := writeDriverSwitchState(statePath, request, "boot-before", rollback); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := reconcileDriverSwitch(context.Background(), &reconcileRunner{}, root, statePath, modprobeDir, dracutDir, "boot-after")
+
+	if err != nil || result != "confirmed" {
+		t.Fatalf("result=%q err=%v", result, err)
+	}
+	if _, err := os.Stat(rollbackRepository); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("rollback repository remains: %v", err)
 	}
 }
 

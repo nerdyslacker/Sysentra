@@ -31,6 +31,10 @@ func (r *driverRollbackRunner) Run(_ context.Context, name string, args ...strin
 	if name == xbpsRindex || name == xbpsInstall {
 		return runner.Result{}, nil
 	}
+	if name == xbpsQuery {
+		versions := map[string]string{"nvidia470": "470.256.02_1", "nvidia470-dkms": "470.256.02_1"}
+		return runner.Result{Stdout: []byte(args[len(args)-1] + "-" + versions[args[len(args)-1]] + "\n")}, nil
+	}
 	return runner.Result{}, errors.New("unexpected command")
 }
 
@@ -55,6 +59,8 @@ func TestPrepareAndRestoreDriverPackagesUsesReviewedRemovedVersions(t *testing.T
 		xbpsInstall + " --download-only --yes nvidia470-dkms-470.256.02_1",
 		xbpsRindex + " --add " + filepath.Join(rollback.repository, "nvidia470-470.256.02_1.x86_64.xbps") + " " + filepath.Join(rollback.repository, "nvidia470-dkms-470.256.02_1.x86_64.xbps"),
 		xbpsInstall + " --yes --repository " + rollback.repository + " --force nvidia470-470.256.02_1 nvidia470-dkms-470.256.02_1",
+		xbpsQuery + " --property pkgver nvidia470",
+		xbpsQuery + " --property pkgver nvidia470-dkms",
 	}
 	if !reflect.DeepEqual(command.calls, want) {
 		t.Fatalf("calls = %#v\nwant  = %#v", command.calls, want)
