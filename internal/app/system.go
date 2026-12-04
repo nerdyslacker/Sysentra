@@ -378,6 +378,7 @@ type DriverCandidateView struct {
 	SwitchPending  bool   `json:"switchPending"`
 	SourceModule   string `json:"sourceModule"`
 	SourcePackage  string `json:"sourcePackage"`
+	RemoveSource   bool   `json:"removeSource"`
 	Service        string `json:"service"`
 	ServiceEnabled bool   `json:"serviceEnabled"`
 	ServiceRunning bool   `json:"serviceRunning"`
@@ -545,7 +546,7 @@ func (s *SystemService) ListDrivers() (DriverCatalogView, error) {
 	for index, device := range catalog.Devices {
 		candidates := make([]DriverCandidateView, len(device.Candidates))
 		for candidateIndex, candidate := range device.Candidates {
-			candidates[candidateIndex] = DriverCandidateView{Module: candidate.Module, Package: candidate.Package, Version: candidate.Version, NewVersion: candidate.NewVersion, Description: candidate.Description, Evidence: candidate.Evidence, Reason: candidate.Reason, Available: candidate.Available, Installed: candidate.Installed, Active: candidate.Active, CanInstall: candidate.CanInstall, CanUpdate: candidate.CanUpdate, CanRemove: candidate.CanRemove, CanSwitch: candidate.CanSwitch, SwitchPending: candidate.SwitchPending, SourceModule: candidate.SourceModule, SourcePackage: candidate.SourcePackage, Service: candidate.Service, ServiceEnabled: candidate.ServiceEnabled, ServiceRunning: candidate.ServiceRunning, CanEnable: candidate.CanEnable}
+			candidates[candidateIndex] = DriverCandidateView{Module: candidate.Module, Package: candidate.Package, Version: candidate.Version, NewVersion: candidate.NewVersion, Description: candidate.Description, Evidence: candidate.Evidence, Reason: candidate.Reason, Available: candidate.Available, Installed: candidate.Installed, Active: candidate.Active, CanInstall: candidate.CanInstall, CanUpdate: candidate.CanUpdate, CanRemove: candidate.CanRemove, CanSwitch: candidate.CanSwitch, SwitchPending: candidate.SwitchPending, SourceModule: candidate.SourceModule, SourcePackage: candidate.SourcePackage, RemoveSource: candidate.RemoveSource, Service: candidate.Service, ServiceEnabled: candidate.ServiceEnabled, ServiceRunning: candidate.ServiceRunning, CanEnable: candidate.CanEnable}
 		}
 		view.Devices[index] = DriverDeviceView{Category: device.Category, Bus: device.Bus, ID: device.ID, Name: device.Name, Driver: device.Driver, Status: device.Status(), Evidence: device.Evidence, Candidates: candidates}
 	}

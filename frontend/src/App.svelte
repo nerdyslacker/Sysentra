@@ -698,6 +698,7 @@
   async function openDriverSwitch(device: DriverDeviceView, candidate: DriverDeviceView['candidates'][number]) {
     if (focusMinimizedTransaction() || !candidate.canSwitch || !candidate.sourceModule) return;
     const branchSwitch = candidate.sourcePackage && candidate.sourceModule === candidate.module;
+    const reverseSwitch = candidate.removeSource;
     const recovery = device.bus === 'PCI' && branchSwitch
       ? ' Early-boot recovery restores the previous driver packages if the target branch fails; restart once more to use the restored driver.'
       : device.bus === 'PCI' && candidate.sourceModule === 'nouveau'
@@ -705,7 +706,9 @@
       : '';
     confirmation = {
       title: `Switch to ${branchSwitch ? candidate.package : candidate.module}`,
-      description: branchSwitch
+      description: reverseSwitch
+        ? `Remove ${candidate.package}, restore ${candidate.module} for ${device.bus} ${device.id}, and rebuild every installed initramfs. The current driver remains active until restart.`
+        : branchSwitch
         ? `Replace ${candidate.sourcePackage} with ${candidate.package} for ${device.bus} ${device.id}, rebuild every installed initramfs, and verify the loaded NVIDIA version after restart.${recovery}`
         : `Install ${candidate.package}, replace ${candidate.sourceModule} with ${candidate.module} for ${device.bus} ${device.id}, and rebuild every installed initramfs. The current driver remains active until restart.${recovery}`,
       destructive: true
@@ -720,7 +723,7 @@
     confirmationDialog.showModal();
     const sequence = ++transactionSequence;
     try {
-      const plan = await PreviewDriverSwitch(device.bus, device.id, candidate.sourceModule, candidate.module, candidate.sourcePackage || '', candidate.package);
+      const plan = await PreviewDriverSwitch(device.bus, device.id, candidate.sourceModule, candidate.module, candidate.sourcePackage || '', candidate.removeSource, candidate.package);
       if (sequence === transactionSequence) transactionPlan = plan;
     } catch (error) {
       if (sequence === transactionSequence) transactionError = error instanceof Error ? error.message : String(error);

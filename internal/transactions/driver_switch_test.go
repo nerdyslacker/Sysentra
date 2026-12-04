@@ -96,6 +96,27 @@ func TestNVIDIABranchSwitchNeverBlacklistsSharedModule(t *testing.T) {
 	}
 }
 
+func TestReverseRealtekSwitchRemovesOnlyForwardPolicy(t *testing.T) {
+	root := t.TempDir()
+	modprobeDir, dracutDir := filepath.Join(root, "modprobe.d"), filepath.Join(root, "dracut.conf.d")
+	forward := security.PackageRequest{SourceDriver: "rtw88_8821cu", TargetDriver: "8821cu"}
+	paths, err := stageDriverSwitch(modprobeDir, dracutDir, forward)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reverse := security.PackageRequest{Version: security.APIVersion, RequestID: "request-1234", Operation: security.SwitchDriver, Packages: []string{"rtl8821cu-dkms"}, DriverBus: "USB", DriverID: "0BDA:C811", SourceDriver: "8821cu", TargetDriver: "rtw88_8821cu", RemoveSource: true}
+	statePath := filepath.Join(root, "state", "driver-switch.json")
+
+	if _, err := applyDriverSwitch(context.Background(), successfulSwitchRunner{}, reverse, []string{"6.12"}, modprobeDir, dracutDir, statePath, "boot-before", "", func() error { return nil }, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range paths {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("forward policy remains: %s", path)
+		}
+	}
+}
+
 func TestNVIDIABranchSwitchRequiresInstalledSourcePackage(t *testing.T) {
 	request := security.PackageRequest{SourcePackage: "nvidia470"}
 	if err := validateDriverSwitchSourcePackage(context.Background(), verificationRunner{result: runner.Result{Stdout: []byte("nvidia470-470.256.02_1\n")}}, request); err != nil {
@@ -260,6 +281,38 @@ func TestReconcileDriverSwitchRestoresRemovedPackagesAfterRestart(t *testing.T) 
 	}
 	if _, err := os.Stat(rollbackRepository); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("rollback repository remains: %v", err)
+	}
+}
+
+func TestReconcileReverseDriverSwitchRestoresPackageAndPolicy(t *testing.T) {
+	root, statePath, modprobeDir, dracutDir, forward := driverSwitchFixture(t, "8821cu")
+	for _, path := range driverSwitchPathsForRequest(modprobeDir, dracutDir, forward) {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(statePath); err != nil {
+		t.Fatal(err)
+	}
+	repository := filepath.Join(filepath.Dir(statePath), "sysentra-driver-rollback-test")
+	if err := os.Mkdir(repository, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reverse := security.PackageRequest{Version: security.APIVersion, RequestID: "request-1234", Operation: security.SwitchDriver, Packages: []string{"rtl8821cu-dkms"}, DriverBus: "USB", DriverID: "0BDA:C811", SourceDriver: "8821cu", TargetDriver: "rtw88_8821cu", RemoveSource: true}
+	if err := writeDriverSwitchState(statePath, reverse, "boot-before", "", driverPackageRollback{repository: repository, packages: []string{"rtl8821cu-dkms-5.12_1"}}); err != nil {
+		t.Fatal(err)
+	}
+	command := &packageRollbackReconcileRunner{}
+
+	result, err := reconcileDriverSwitch(context.Background(), command, root, statePath, modprobeDir, dracutDir, "boot-after")
+
+	if err != nil || result != "rolled-back" {
+		t.Fatalf("result=%q err=%v", result, err)
+	}
+	for _, path := range driverSwitchPathsForRequest(modprobeDir, dracutDir, forward) {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("forward policy was not restored: %v", err)
+		}
 	}
 }
 

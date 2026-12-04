@@ -215,6 +215,30 @@ func TestOffersOnlyExplicitlyModelledDriverSwitch(t *testing.T) {
 	}
 }
 
+func TestOffersReverseSwitchFromInstalledDKMSToInTreeDriver(t *testing.T) {
+	rules, err := parseRules("USB\t0BDA:C811\trtw88_8821cu\tlinux-firmware-network\tRealtek RTL8821CU USB Wi-Fi\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := evidenceRunner{
+		"xbps-query -p pkgver rtl8821cu-dkms":    {Stdout: []byte("rtl8821cu-dkms-20210916+1_1\n")},
+		"xbps-query -R -p pkgver rtl8821cu-dkms": {Stdout: []byte("rtl8821cu-dkms-20210916+1_1\n")},
+	}
+	devices := []Device{{Bus: "USB", ID: "0BDA:C811", Driver: "8821cu", Category: "Wi-Fi"}}
+
+	enrichRecommendations(context.Background(), command, rules, devices)
+
+	var reverse *Candidate
+	for index := range devices[0].Candidates {
+		if devices[0].Candidates[index].RemoveSource {
+			reverse = &devices[0].Candidates[index]
+		}
+	}
+	if reverse == nil || !reverse.CanSwitch || reverse.SourceModule != "8821cu" || reverse.Module != "rtw88_8821cu" || reverse.Package != "rtl8821cu-dkms" {
+		t.Fatalf("reverse candidate = %#v", reverse)
+	}
+}
+
 func TestReportsExactStagedDriverSwitchAsPending(t *testing.T) {
 	rules, err := parseRules("USB\t0BDA:C811\trtw88_8821cu\tlinux-firmware-network\tRealtek RTL8821CU USB Wi-Fi\n")
 	if err != nil {

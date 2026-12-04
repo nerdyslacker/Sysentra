@@ -33,6 +33,7 @@ type Candidate struct {
 	SwitchPending  bool
 	SourceModule   string
 	SourcePackage  string
+	RemoveSource   bool
 	Service        string
 	ServiceEnabled bool
 	ServiceRunning bool
@@ -141,6 +142,15 @@ func enrichRecommendationsAt(ctx context.Context, command runner.Runner, rules [
 				CanInstall: available && !installed && reason == "" && !canSwitch, CanUpdate: installed && available && installedVersion != repositoryVersion, CanRemove: installed && !active && !canSwitch,
 				CanSwitch: canSwitch, SwitchPending: pending, SourceModule: sourceModule,
 			})
+			if installed && driverContains(devices[index].Driver, alternative.module) {
+				devices[index].Candidates = append(devices[index].Candidates, Candidate{
+					Module: rule.module, Package: alternative.packageName, Version: installedVersion,
+					Description: "Restore the in-tree driver for " + rule.description,
+					Evidence:    fmt.Sprintf("Exact %s ID %s; installed DKMS alternative is currently bound", rule.bus, rule.id),
+					Available:   true, Installed: true, CanSwitch: SupportedSwitch(devices[index].Bus, devices[index].ID, alternative.module, rule.module, alternative.packageName),
+					SourceModule: alternative.module, RemoveSource: true,
+				})
+			}
 		}
 	}
 }
@@ -165,6 +175,9 @@ func SupportedSwitch(bus, id, sourceModule, targetModule, packageName string) bo
 	for _, rule := range rules {
 		alternative, ok := dkmsAlternatives[rule.module]
 		if ok && rule.bus == bus && rule.id == id && rule.module == sourceModule && alternative.module == targetModule && alternative.packageName == packageName {
+			return true
+		}
+		if ok && rule.bus == bus && rule.id == id && alternative.module == sourceModule && rule.module == targetModule && alternative.packageName == packageName {
 			return true
 		}
 	}

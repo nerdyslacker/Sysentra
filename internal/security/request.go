@@ -8,7 +8,7 @@ import (
 
 const (
 	APIVersion       = 1
-	HelperAPIVersion = 28
+	HelperAPIVersion = 29
 )
 
 type Operation string
@@ -56,6 +56,7 @@ type PackageRequest struct {
 	SourceDriver  string    `json:"sourceDriver,omitempty"`
 	TargetDriver  string    `json:"targetDriver,omitempty"`
 	SourcePackage string    `json:"sourcePackage,omitempty"`
+	RemoveSource  bool      `json:"removeSource,omitempty"`
 }
 
 func (r PackageRequest) Validate() error {
@@ -85,7 +86,7 @@ func (r PackageRequest) Validate() error {
 		if len(r.Packages) != 1 || (r.DriverBus != "USB" && r.DriverBus != "PCI") || !hardwareIDPattern.MatchString(r.DriverID) || !modulePattern.MatchString(r.SourceDriver) || !modulePattern.MatchString(r.TargetDriver) || (r.SourceDriver == r.TargetDriver && !branchSwitch) || len(r.DriverModules) != 0 {
 			return errors.New("driver switch requires one package and an exact USB or PCI source and target")
 		}
-	} else if r.DriverBus != "" || r.DriverID != "" || r.SourceDriver != "" || r.TargetDriver != "" || r.SourcePackage != "" {
+	} else if r.DriverBus != "" || r.DriverID != "" || r.SourceDriver != "" || r.TargetDriver != "" || r.SourcePackage != "" || r.RemoveSource {
 		return errors.New("driver hardware fields are only valid for driver switching")
 	}
 	if r.Operation == RemoveDriver || len(r.DriverModules) != 0 {

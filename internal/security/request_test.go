@@ -71,6 +71,17 @@ func TestValidatePackageRequestAcceptsNVIDIABranchSwitch(t *testing.T) {
 	}
 }
 
+func TestValidatePackageRequestAcceptsDriverRemovalSwitch(t *testing.T) {
+	request := PackageRequest{
+		Version: APIVersion, RequestID: "request-1234", Operation: SwitchDriver,
+		Packages: []string{"rtl8821cu-dkms"}, DriverBus: "USB", DriverID: "0BDA:C811",
+		SourceDriver: "8821cu", TargetDriver: "rtw88_8821cu", RemoveSource: true,
+	}
+	if err := request.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestValidatePackageRequestRejectsIncompleteDriverSwitch(t *testing.T) {
 	base := PackageRequest{
 		Version: APIVersion, RequestID: "request-1234", Operation: SwitchDriver,

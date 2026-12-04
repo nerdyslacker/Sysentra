@@ -125,17 +125,27 @@ func writeExclusive(path string, contents []byte) error {
 }
 
 func applyDriverSwitch(ctx context.Context, commandRunner runner.Runner, request security.PackageRequest, kernels []string, modprobeDir, dracutDir, statePath, bootID, expectedVersion string, armRecovery func() error, output func(string), rollback ...driverPackageRollback) ([]string, error) {
-	paths, err := stageDriverSwitch(modprobeDir, dracutDir, request)
-	if err != nil {
+	policyRequest := driverPolicyRequest(request)
+	paths := driverSwitchPathsForRequest(modprobeDir, dracutDir, policyRequest)
+	contents := driverSwitchContents(policyRequest)
+	var err error
+	if request.RemoveSource {
+		if err = removeDriverSwitchFiles(paths, contents); err != nil {
+			return nil, err
+		}
+	} else if paths, err = stageDriverSwitch(modprobeDir, dracutDir, request); err != nil {
 		return nil, err
 	}
 	result, rebuildErr := runCommand(ctx, commandRunner, dracut, []string{"--regenerate-all", "--force"}, output)
 	diagnostics := boundedLines(result.Stdout, result.Stderr)
-	if rebuildErr == nil {
+	if rebuildErr == nil && !request.RemoveSource {
 		rebuildErr = verifyInstalledDriverPackages(ctx, commandRunner, driverVerificationPackages(request), []string{request.TargetDriver}, kernels, nil)
 	}
-	if rebuildErr == nil {
+	if rebuildErr == nil && !request.RemoveSource {
 		rebuildErr = verifyDriverSwitchInitramfs(ctx, commandRunner, kernels, driverSwitchModules(request))
+	}
+	if rebuildErr == nil && request.RemoveSource {
+		rebuildErr = verifyKernelModules(ctx, commandRunner, kernels, []string{request.TargetDriver})
 	}
 	stateWritten := false
 	if rebuildErr == nil {
@@ -156,12 +166,38 @@ func applyDriverSwitch(ctx context.Context, commandRunner runner.Runner, request
 	if stateWritten {
 		stateErr = removeDriverSwitchState(statePath)
 	}
-	rollbackErr := removeDriverSwitchFiles(paths, driverSwitchContents(request))
+	var rollbackErr error
+	if request.RemoveSource {
+		_, rollbackErr = stageDriverSwitch(modprobeDir, dracutDir, policyRequest)
+	} else {
+		rollbackErr = removeDriverSwitchFiles(paths, contents)
+	}
 	_, restoreErr := runCommand(ctx, commandRunner, dracut, []string{"--regenerate-all", "--force"}, output)
 	if stateErr != nil || rollbackErr != nil || restoreErr != nil {
 		return diagnostics, fmt.Errorf("stage driver switch: %w; remove recovery state: %v; rollback configuration: %v; restore initramfs: %v", rebuildErr, stateErr, rollbackErr, restoreErr)
 	}
 	return diagnostics, fmt.Errorf("stage driver switch: %w; staged configuration was rolled back", rebuildErr)
+}
+
+func driverPolicyRequest(request security.PackageRequest) security.PackageRequest {
+	if !request.RemoveSource {
+		return request
+	}
+	request.SourceDriver, request.TargetDriver = request.TargetDriver, request.SourceDriver
+	request.RemoveSource = false
+	return request
+}
+
+func verifyKernelModules(ctx context.Context, commandRunner runner.Runner, kernels, modules []string) error {
+	for _, kernel := range kernels {
+		for _, module := range modules {
+			result, err := commandRunner.Run(ctx, modinfo, "-k", kernel, "-F", "filename", module)
+			if err != nil || strings.TrimSpace(string(result.Stdout)) == "" {
+				return fmt.Errorf("module %s is not available for kernel %s", module, kernel)
+			}
+		}
+	}
+	return nil
 }
 
 func armDriverRecovery(definition, enabled string) error {
@@ -357,9 +393,19 @@ func reconcileDriverSwitch(ctx context.Context, commandRunner runner.Runner, sys
 	if !present || (bound == "" && request.DriverBus == "USB") {
 		return "pending", nil
 	}
-	paths := driverSwitchPathsForRequest(modprobeDir, dracutDir, request)
-	if err := validateDriverSwitchFiles(paths, driverSwitchContents(request)); err != nil {
-		return "", err
+	policyRequest := driverPolicyRequest(request)
+	paths := driverSwitchPathsForRequest(modprobeDir, dracutDir, policyRequest)
+	contents := driverSwitchContents(policyRequest)
+	if !request.RemoveSource {
+		if err := validateDriverSwitchFiles(paths, contents); err != nil {
+			return "", err
+		}
+	} else {
+		for _, path := range paths {
+			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+				return "", errors.New("removed driver policy unexpectedly exists")
+			}
+		}
 	}
 	targetActive := driverContainsModule(bound, request.TargetDriver)
 	if targetActive && state.ExpectedVersion != "" {
@@ -381,11 +427,18 @@ func reconcileDriverSwitch(ctx context.Context, commandRunner runner.Runner, sys
 	if err := rollback.Restore(ctx, commandRunner, nil); err != nil {
 		return "", err
 	}
-	if err := removeDriverSwitchFiles(paths, driverSwitchContents(request)); err != nil {
+	if request.RemoveSource {
+		if _, err := stageDriverSwitch(modprobeDir, dracutDir, policyRequest); err != nil {
+			return "", err
+		}
+	} else if err := removeDriverSwitchFiles(paths, contents); err != nil {
 		return "", err
 	}
 	if _, err := runCommand(ctx, commandRunner, dracut, []string{"--regenerate-all", "--force"}, nil); err != nil {
-		_, restoreErr := stageDriverSwitch(modprobeDir, dracutDir, request)
+		var restoreErr error
+		if !request.RemoveSource {
+			_, restoreErr = stageDriverSwitch(modprobeDir, dracutDir, request)
+		}
 		return "", fmt.Errorf("restore previous driver initramfs: %w; restore staged policy: %v", err, restoreErr)
 	}
 	if err := removeDriverPackageRollback(statePath, rollback); err != nil {

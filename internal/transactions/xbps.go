@@ -154,8 +154,10 @@ func (e *XBPSExecutor) commit(ctx context.Context, plan Plan, output func(string
 	}
 	if plan.Request.Operation == security.SwitchDriver {
 		kernels := installedModuleKernelVersions(e.modulesRoot)
-		if err := verifyInstalledDriverPackages(ctx, e.runner, plan.Request.Packages, []string{plan.Request.TargetDriver}, kernels, nil); err != nil {
-			return Result{}, restoreDriverPackages(ctx, e.runner, driverRollback, fmt.Errorf("verify switch target: %w", err), output)
+		if !plan.Request.RemoveSource {
+			if err := verifyInstalledDriverPackages(ctx, e.runner, plan.Request.Packages, []string{plan.Request.TargetDriver}, kernels, nil); err != nil {
+				return Result{}, restoreDriverPackages(ctx, e.runner, driverRollback, fmt.Errorf("verify switch target: %w", err), output)
+			}
 		}
 		if err := validateDriverSwitchHardware(e.sysRoot, plan.Request); err != nil {
 			return Result{}, restoreDriverPackages(ctx, e.runner, driverRollback, fmt.Errorf("recheck driver binding before staging: %w", err), output)
@@ -466,7 +468,7 @@ func verifyPackageResult(ctx context.Context, commandRunner runner.Runner, plan 
 		if _, err := commandRunner.Run(ctx, xbpsQuery, "--list-repos"); err != nil {
 			return fmt.Errorf("read synchronized repositories: %w", err)
 		}
-	case security.Install, security.Update, security.Reinstall, security.Reconfigure, security.SwitchDriver:
+	case security.Install, security.Update, security.Reinstall, security.Reconfigure:
 		expected := make(map[string]string, len(plan.Changes))
 		for _, change := range plan.Changes {
 			if change.ToVersion != "" {
@@ -475,6 +477,20 @@ func verifyPackageResult(ctx context.Context, commandRunner runner.Runner, plan 
 		}
 		for _, name := range request.Packages {
 			if err := verifyInstalledPackage(ctx, commandRunner, name, expected[name]); err != nil {
+				return err
+			}
+		}
+	case security.SwitchDriver:
+		if request.RemoveSource {
+			for _, name := range request.Packages {
+				if err := verifyRemovedPackage(ctx, commandRunner, name); err != nil {
+					return err
+				}
+			}
+			break
+		}
+		for _, name := range request.Packages {
+			if err := verifyInstalledPackage(ctx, commandRunner, name, ""); err != nil {
 				return err
 			}
 		}
@@ -630,6 +646,9 @@ func executionCommand(request security.PackageRequest) (string, []string, error)
 	case security.Update:
 		return xbpsInstall, append([]string{"--yes", "--update"}, request.Packages...), nil
 	case security.SwitchDriver:
+		if request.RemoveSource {
+			return xbpsRemove, append([]string{"--yes"}, request.Packages...), nil
+		}
 		return xbpsInstall, append([]string{"--yes"}, request.Packages...), nil
 	case security.SystemUpgrade:
 		return xbpsInstall, []string{"--memory-sync", "--yes", "--update"}, nil
@@ -990,6 +1009,9 @@ func previewCommand(request security.PackageRequest) (string, []string, bool) {
 	case security.Update:
 		args = []string{"--dry-run", "--yes", "--update"}
 	case security.SwitchDriver:
+		if request.RemoveSource {
+			return xbpsRemove, append([]string{"--dry-run", "--yes"}, request.Packages...), true
+		}
 		args = []string{"--dry-run", "--yes"}
 	case security.SystemUpgrade:
 		return xbpsInstall, []string{"--memory-sync", "--dry-run", "--yes", "--update"}, true
