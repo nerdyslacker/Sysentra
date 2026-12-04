@@ -34,10 +34,15 @@ type systemServiceClientStub struct {
 	firewallRequest security.FirewallRequest
 	commits         int
 	listedServices  []services.Service
+	driverStatus    string
 }
 
 func (s *systemServiceClientStub) AccountStatus(context.Context) ([]accounts.Status, error) {
 	return []accounts.Status{{Name: "alice", Password: "Locked", Processes: 3, Sessions: 1}}, nil
+}
+
+func (s *systemServiceClientStub) DriverSwitchStatus(context.Context) (string, error) {
+	return s.driverStatus, nil
 }
 
 func (s *systemServiceClientStub) ListServices(context.Context) ([]services.Service, error) {
@@ -84,6 +89,17 @@ func TestDriverCatalogPreservesVerifiedPackageActions(t *testing.T) {
 	service := NewSystemService(nil, nil, nil, nil, nil, nil, nil, driverReaderStub{catalog: drivers.Catalog{Devices: []drivers.Device{device}}}, nil, nil, nil, nil, nil, nil, nil)
 	view, err := service.ListDrivers()
 	if err != nil || len(view.Devices) != 1 || len(view.Devices[0].Candidates) != 1 || !view.Devices[0].Candidates[0].CanSwitch || view.Devices[0].Candidates[0].SourceModule != "rtw88_8821cu" || view.Devices[0].Candidates[0].Service != "qemu-ga" || !view.Devices[0].Candidates[0].CanEnable {
+		t.Fatalf("view=%#v err=%v", view, err)
+	}
+}
+
+func TestDriverCatalogReportsPostRestartRollback(t *testing.T) {
+	client := &systemServiceClientStub{driverStatus: "rolled-back"}
+	service := NewSystemService(nil, nil, nil, nil, nil, nil, nil, driverReaderStub{catalog: drivers.Catalog{}}, client, nil, nil, nil, nil, nil, nil)
+
+	view, err := service.ListDrivers()
+
+	if err != nil || len(view.Warnings) != 1 || !strings.Contains(view.Warnings[0], "rolled back") {
 		t.Fatalf("view=%#v err=%v", view, err)
 	}
 }

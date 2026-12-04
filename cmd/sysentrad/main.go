@@ -34,6 +34,7 @@ const introspection = `<node>
   <interface name="io.github.nerdyslacker.Sysentra.System1">
     <method name="Version"><arg direction="out" type="u" name="version"/></method>
 	<method name="AuthorizeSession"/>
+	<method name="DriverSwitchStatus"><arg direction="out" type="s" name="status"/></method>
     <method name="PlanPackage"><arg direction="in" type="s" name="request"/><arg direction="out" type="s" name="plan"/></method>
     <method name="CommitPackage"><arg direction="in" type="s" name="requestId"/><arg direction="out" type="s" name="result"/></method>
 	<signal name="TransactionLog"><arg type="s" name="requestId"/><arg type="s" name="line"/></signal>
@@ -57,9 +58,12 @@ type api struct {
 	accounts     *daemon.AccountController
 	firewall     *daemon.FirewallController
 	firmware     *daemon.FirmwareController
+	driverStatus string
 }
 
 func (api) Version() (uint32, *dbus.Error) { return security.HelperAPIVersion, nil }
+
+func (a api) DriverSwitchStatus() (string, *dbus.Error) { return a.driverStatus, nil }
 
 func (a api) AuthorizeSession(sender dbus.Sender) *dbus.Error {
 	if err := a.packages.Authorize(context.Background(), string(sender)); err != nil {
@@ -199,10 +203,12 @@ func main() {
 	}
 	defer connection.Close()
 	commands := runner.Exec{}
-	if result, err := transactions.ReconcileSystemDriverSwitch(context.Background(), commands); err != nil {
-		log.Printf("driver switch recovery: %v", err)
-	} else if result != "none" {
-		log.Printf("driver switch recovery: %s", result)
+	driverStatus, recoveryErr := transactions.ReconcileSystemDriverSwitch(context.Background(), commands)
+	if recoveryErr != nil {
+		driverStatus = "error: " + recoveryErr.Error()
+		log.Printf("driver switch recovery: %v", recoveryErr)
+	} else if driverStatus != "none" {
+		log.Printf("driver switch recovery: %s", driverStatus)
 	}
 	authorizer := security.NewPolkitAuthorizer(connection)
 	packageService := daemon.NewService(authorizer, transactions.NewSystemXBPSPlanner(commands), transactions.NewSystemXBPSExecutor(commands), daemon.NewJSONAuditSink(os.Stdout))
@@ -214,7 +220,7 @@ func main() {
 	firewallInventory := firewall.NewInventory(commands)
 	firewallController := daemon.NewFirewallController(authorizer, firewall.NewManager(commands, firewallInventory, services.NewManager(commands, services.DefinitionsDir, services.EnabledDir)))
 	firmwareController := daemon.NewFirmwareController(authorizer, firmware.NewManager(commands))
-	if err := connection.Export(api{connection: connection, packages: packageService, services: serviceController, config: configController, systemConfig: systemConfigController, accounts: accountController, firewall: firewallController, firmware: firmwareController}, objectPath, interfaceName); err != nil {
+	if err := connection.Export(api{connection: connection, packages: packageService, services: serviceController, config: configController, systemConfig: systemConfigController, accounts: accountController, firewall: firewallController, firmware: firmwareController, driverStatus: driverStatus}, objectPath, interfaceName); err != nil {
 		log.Fatal(err)
 	}
 	if err := connection.Export(introspect.Introspectable(introspection), objectPath, "org.freedesktop.DBus.Introspectable"); err != nil {

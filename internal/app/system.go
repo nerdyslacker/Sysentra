@@ -65,6 +65,7 @@ type serviceReader interface {
 	AccountStatus(context.Context) ([]accounts.Status, error)
 	ChangeFirewall(context.Context, security.FirewallRequest) error
 	ChangeFirmware(context.Context, security.FirmwareRequest) (firmware.Result, error)
+	DriverSwitchStatus(context.Context) (string, error)
 }
 type userServiceReader interface {
 	List(context.Context) ([]services.Service, error)
@@ -520,6 +521,23 @@ func (s *SystemService) ListDrivers() (DriverCatalogView, error) {
 		return DriverCatalogView{}, err
 	}
 	view := DriverCatalogView{Devices: make([]DriverDeviceView, len(catalog.Devices)), Modules: make([]DriverModuleView, len(catalog.Modules)), Diagnostics: catalog.Diagnostics, Warnings: catalog.Warnings}
+	if s.services != nil {
+		status, statusErr := s.services.DriverSwitchStatus(context.Background())
+		switch {
+		case statusErr != nil:
+			view.Warnings = append(view.Warnings, "Driver switch recovery status unavailable: "+statusErr.Error())
+		case status == "confirmed":
+			view.Diagnostics = append(view.Diagnostics, "Driver switch confirmed after restart")
+		case status == "rolled-back":
+			view.Warnings = append(view.Warnings, "The last driver switch failed after restart and was rolled back")
+		case status == "pending":
+			view.Diagnostics = append(view.Diagnostics, "Driver switch verification is waiting for the adapter")
+		case status == "pending-restart":
+			view.Diagnostics = append(view.Diagnostics, "Driver switch is waiting for a restart")
+		case strings.HasPrefix(status, "error: "):
+			view.Warnings = append(view.Warnings, "Driver switch recovery failed: "+strings.TrimPrefix(status, "error: "))
+		}
+	}
 	for index, module := range catalog.Modules {
 		view.Modules[index] = DriverModuleView{Name: module.Name, Devices: module.Devices}
 	}

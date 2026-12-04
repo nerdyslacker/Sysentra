@@ -51,6 +51,18 @@ func (c *DBusClient) AuthorizeSession(ctx context.Context) error {
 	return nil
 }
 
+func (c *DBusClient) DriverSwitchStatus(ctx context.Context) (string, error) {
+	if err := c.checkVersion(ctx); err != nil {
+		return "", err
+	}
+	var status string
+	call := c.connection.Object(systemBusName, systemObjectPath).CallWithContext(ctx, systemInterface+".DriverSwitchStatus", 0)
+	if err := call.Store(&status); err != nil {
+		return "", fmt.Errorf("query driver switch status: %w", err)
+	}
+	return status, nil
+}
+
 func (c *DBusClient) ListServices(ctx context.Context) ([]services.Service, error) {
 	if c.err != nil {
 		return nil, fmt.Errorf("connect to system service: %w", c.err)
