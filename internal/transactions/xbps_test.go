@@ -109,6 +109,33 @@ func TestDriverSwitchRequiresExactPresentUSBDeviceAndBinding(t *testing.T) {
 	}
 }
 
+func TestDriverSwitchRequiresExactPresentPCIDeviceAndBinding(t *testing.T) {
+	root := t.TempDir()
+	device := filepath.Join(root, "bus", "pci", "devices", "0000:01:00.0")
+	driver := filepath.Join(root, "bus", "pci", "drivers", "nouveau")
+	for _, path := range []string{device, driver} {
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, value := range map[string]string{"vendor": "0x10de\n", "device": "0x2684\n"} {
+		if err := os.WriteFile(filepath.Join(device, name), []byte(value), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(driver, filepath.Join(device, "driver")); err != nil {
+		t.Fatal(err)
+	}
+	request := security.PackageRequest{Version: 1, RequestID: "request-1234", Operation: security.SwitchDriver, Packages: []string{"nvidia"}, DriverBus: "PCI", DriverID: "10DE:2684", SourceDriver: "nouveau", TargetDriver: "nvidia"}
+	if err := validateDriverSwitchHardware(root, request); err != nil {
+		t.Fatal(err)
+	}
+	request.DriverID = "10DE:FFFF"
+	if err := validateDriverSwitchHardware(root, request); err == nil {
+		t.Fatal("accepted a different PCI device")
+	}
+}
+
 func TestStageDriverSwitchRefusesExistingConfiguration(t *testing.T) {
 	root := t.TempDir()
 	modprobeDir, dracutDir := filepath.Join(root, "modprobe.d"), filepath.Join(root, "dracut.conf.d")
@@ -130,6 +157,32 @@ func TestStageDriverSwitchRefusesExistingConfiguration(t *testing.T) {
 	}
 	if _, err := stageDriverSwitch(modprobeDir, dracutDir, request); err == nil {
 		t.Fatal("existing configuration was overwritten")
+	}
+}
+
+func TestNVIDIASwitchForcesDisplayModulesAndVerifiesDKMSSubpackage(t *testing.T) {
+	request := security.PackageRequest{Packages: []string{"nvidia"}, DriverBus: "PCI", DriverID: "10DE:2684", SourceDriver: "nouveau", TargetDriver: "nvidia"}
+	contents := driverSwitchContents(request)
+
+	if len(contents) != 2 || !strings.Contains(string(contents[1]), "nvidia nvidia_modeset nvidia_drm nvidia_uvm") {
+		t.Fatalf("contents = %q", contents)
+	}
+	packages := driverVerificationPackages(request)
+	if !reflect.DeepEqual(packages, []string{"nvidia-dkms"}) {
+		t.Fatalf("packages = %#v", packages)
+	}
+}
+
+func TestNVIDIASwitchRequiresEveryDisplayModuleInInitramfs(t *testing.T) {
+	modules := []string{"nvidia", "nvidia_modeset", "nvidia_drm", "nvidia_uvm"}
+	command := installedDriverRunner{initramfs: "usr/lib/modules/6.12/nvidia.ko.zst\nusr/lib/modules/6.12/nvidia-modeset.ko.zst\nusr/lib/modules/6.12/nvidia-drm.ko.zst\nusr/lib/modules/6.12/nvidia-uvm.ko.zst\n"}
+
+	if err := verifyDriverSwitchInitramfs(context.Background(), command, []string{"6.12"}, modules); err != nil {
+		t.Fatal(err)
+	}
+	command.initramfs = "usr/lib/modules/6.12/nvidia.ko.zst\n"
+	if err := verifyDriverSwitchInitramfs(context.Background(), command, []string{"6.12"}, modules); err == nil || !strings.Contains(err.Error(), "nvidia_modeset") {
+		t.Fatalf("err = %v", err)
 	}
 }
 

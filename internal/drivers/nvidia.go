@@ -27,15 +27,35 @@ func enrichNVIDIACompatibility(ctx context.Context, command runner.Runner, devic
 		if !installed && !available {
 			continue
 		}
+		sourceModule := ""
+		if driverContains(devices[index].Driver, "nouveau") {
+			sourceModule = "nouveau"
+		}
+		pending := sourceModule != "" && driverSwitchPending("/etc/modprobe.d", "/etc/dracut.conf.d", sourceModule, "nvidia")
+		canSwitch := !pending && available && supportedNVIDIASwitch(devices[index].Bus, devices[index].ID, sourceModule, "nvidia", packageName)
+		reason := "NVIDIA switching is not supported for this branch"
+		if canSwitch {
+			reason = ""
+		} else if pending {
+			reason = "Switch staged; restart required"
+		}
 		devices[index].Candidates = append(devices[index].Candidates, Candidate{
 			Module: "nvidia", Package: packageName, Version: installedVersion, NewVersion: repositoryVersion,
 			Description: "NVIDIA " + branch + " driver for this GPU",
 			Evidence:    "Exact PCI ID " + devices[index].ID + " in NVIDIA supported-gpus metadata; package found in an enabled XBPS repository",
-			Reason:      "Nouveau/proprietary switching is unavailable until post-restart verification and rollback are implemented",
+			Reason:      reason,
 			Available:   available, Installed: installed, Active: driverContains(devices[index].Driver, "nvidia"),
-			CanUpdate: installed && available && installedVersion != repositoryVersion,
+			CanUpdate: installed && available && installedVersion != repositoryVersion, CanSwitch: canSwitch, SwitchPending: pending, SourceModule: sourceModule,
 		})
 	}
+}
+
+func supportedNVIDIASwitch(bus, id, sourceModule, targetModule, packageName string) bool {
+	if bus != "PCI" || sourceModule != "nouveau" || targetModule != "nvidia" || packageName != "nvidia" {
+		return false
+	}
+	compatible, _ := nvidiaPackage(Device{Bus: bus, ID: id, Category: "Video"})
+	return compatible == packageName
 }
 
 func nvidiaPackage(device Device) (string, string) {

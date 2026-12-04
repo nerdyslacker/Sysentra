@@ -8,7 +8,7 @@ import (
 
 const (
 	APIVersion       = 1
-	HelperAPIVersion = 26
+	HelperAPIVersion = 27
 )
 
 type Operation string
@@ -80,8 +80,8 @@ func (r PackageRequest) Validate() error {
 		return errors.New("target version is only valid for downgrade")
 	}
 	if r.Operation == SwitchDriver {
-		if len(r.Packages) != 1 || r.DriverBus != "USB" || !hardwareIDPattern.MatchString(r.DriverID) || !modulePattern.MatchString(r.SourceDriver) || !modulePattern.MatchString(r.TargetDriver) || r.SourceDriver == r.TargetDriver || len(r.DriverModules) != 0 {
-			return errors.New("driver switch requires one package and an exact USB source and target")
+		if len(r.Packages) != 1 || (r.DriverBus != "USB" && r.DriverBus != "PCI") || !hardwareIDPattern.MatchString(r.DriverID) || !modulePattern.MatchString(r.SourceDriver) || !modulePattern.MatchString(r.TargetDriver) || r.SourceDriver == r.TargetDriver || len(r.DriverModules) != 0 {
+			return errors.New("driver switch requires one package and an exact USB or PCI source and target")
 		}
 	} else if r.DriverBus != "" || r.DriverID != "" || r.SourceDriver != "" || r.TargetDriver != "" {
 		return errors.New("driver hardware fields are only valid for driver switching")

@@ -30,20 +30,9 @@ func validateDriverSwitchHardware(root string, request security.PackageRequest) 
 	if !drivers.SupportedSwitch(request.DriverBus, request.DriverID, request.SourceDriver, request.TargetDriver, request.Packages[0]) {
 		return errors.New("driver switch is not an exact supported transition")
 	}
-	devices, _ := filepath.Glob(filepath.Join(root, "bus", "usb", "devices", "*"))
-	for _, device := range devices {
-		vendor, vendorErr := os.ReadFile(filepath.Join(device, "idVendor"))
-		product, productErr := os.ReadFile(filepath.Join(device, "idProduct"))
-		if vendorErr != nil || productErr != nil || strings.ToUpper(strings.TrimSpace(string(vendor))+":"+strings.TrimSpace(string(product))) != request.DriverID {
-			continue
-		}
-		interfaces, _ := filepath.Glob(device + ":*")
-		for _, intf := range interfaces {
-			target, err := filepath.EvalSymlinks(filepath.Join(intf, "driver"))
-			if err == nil && normalizeModuleName(filepath.Base(target)) == normalizeModuleName(request.SourceDriver) {
-				return nil
-			}
-		}
+	bound, present := exactDriverBinding(root, request.DriverBus, request.DriverID)
+	if present && driverContainsModule(bound, request.SourceDriver) {
+		return nil
 	}
 	return fmt.Errorf("%s %s is not currently bound to %s", request.DriverBus, request.DriverID, request.SourceDriver)
 }
@@ -125,7 +114,10 @@ func applyDriverSwitch(ctx context.Context, commandRunner runner.Runner, request
 	result, rebuildErr := runCommand(ctx, commandRunner, dracut, []string{"--regenerate-all", "--force"}, output)
 	diagnostics := boundedLines(result.Stdout, result.Stderr)
 	if rebuildErr == nil {
-		rebuildErr = verifyInstalledDriverPackages(ctx, commandRunner, request.Packages, []string{request.TargetDriver}, kernels, map[string]bool{normalizeModuleName(request.TargetDriver): true})
+		rebuildErr = verifyInstalledDriverPackages(ctx, commandRunner, driverVerificationPackages(request), []string{request.TargetDriver}, kernels, nil)
+	}
+	if rebuildErr == nil {
+		rebuildErr = verifyDriverSwitchInitramfs(ctx, commandRunner, kernels, driverSwitchModules(request))
 	}
 	if rebuildErr == nil {
 		rebuildErr = writeDriverSwitchState(statePath, request, bootID)
@@ -161,8 +153,37 @@ func driverSwitchPaths(modprobeDir, dracutDir, target string) []string {
 func driverSwitchContents(request security.PackageRequest) [][]byte {
 	return [][]byte{
 		[]byte("# Managed by Sysentra.\nblacklist " + request.SourceDriver + "\n"),
-		[]byte("# Managed by Sysentra.\nforce_drivers+=\" " + request.TargetDriver + " \"\n"),
+		[]byte("# Managed by Sysentra.\nforce_drivers+=\" " + strings.Join(driverSwitchModules(request), " ") + " \"\n"),
 	}
+}
+
+func driverSwitchModules(request security.PackageRequest) []string {
+	if request.DriverBus == "PCI" && request.SourceDriver == "nouveau" && request.TargetDriver == "nvidia" {
+		return []string{"nvidia", "nvidia_modeset", "nvidia_drm", "nvidia_uvm"}
+	}
+	return []string{request.TargetDriver}
+}
+
+func driverVerificationPackages(request security.PackageRequest) []string {
+	if request.DriverBus == "PCI" && len(request.Packages) == 1 && request.Packages[0] == "nvidia" {
+		return []string{"nvidia-dkms"}
+	}
+	return request.Packages
+}
+
+func verifyDriverSwitchInitramfs(ctx context.Context, commandRunner runner.Runner, kernels, modules []string) error {
+	for _, kernel := range kernels {
+		image, err := commandRunner.Run(ctx, lsinitrd, "-k", kernel)
+		if err != nil {
+			return fmt.Errorf("inspect initramfs for kernel %s: %w", kernel, err)
+		}
+		for _, module := range modules {
+			if !initramfsContainsModule(image.Stdout, module) {
+				return fmt.Errorf("module %s is missing from initramfs for kernel %s", module, kernel)
+			}
+		}
+	}
+	return nil
 }
 
 func writeDriverSwitchState(path string, request security.PackageRequest, bootID string) error {
@@ -234,8 +255,8 @@ func reconcileDriverSwitch(ctx context.Context, commandRunner runner.Runner, sys
 		return "pending-restart", nil
 	}
 	request := state.Request
-	bound, present := exactUSBDriverBinding(sysRoot, request.DriverID)
-	if !present || bound == "" {
+	bound, present := exactDriverBinding(sysRoot, request.DriverBus, request.DriverID)
+	if !present || (bound == "" && request.DriverBus == "USB") {
 		return "pending", nil
 	}
 	paths := driverSwitchPaths(modprobeDir, dracutDir, request.TargetDriver)
@@ -315,6 +336,31 @@ func exactUSBDriverBinding(root, id string) (string, bool) {
 		return strings.Join(modules, ","), true
 	}
 	return "", false
+}
+
+func exactPCIDriverBinding(root, id string) (string, bool) {
+	devices, _ := filepath.Glob(filepath.Join(root, "bus", "pci", "devices", "*"))
+	for _, device := range devices {
+		vendor, vendorErr := os.ReadFile(filepath.Join(device, "vendor"))
+		product, productErr := os.ReadFile(filepath.Join(device, "device"))
+		detected := strings.ToUpper(strings.TrimPrefix(strings.TrimSpace(string(vendor)), "0x") + ":" + strings.TrimPrefix(strings.TrimSpace(string(product)), "0x"))
+		if vendorErr != nil || productErr != nil || detected != id {
+			continue
+		}
+		target, err := filepath.EvalSymlinks(filepath.Join(device, "driver"))
+		if err != nil {
+			return "", true
+		}
+		return filepath.Base(target), true
+	}
+	return "", false
+}
+
+func exactDriverBinding(root, bus, id string) (string, bool) {
+	if bus == "PCI" {
+		return exactPCIDriverBinding(root, id)
+	}
+	return exactUSBDriverBinding(root, id)
 }
 
 func driverContainsModule(drivers, module string) bool {

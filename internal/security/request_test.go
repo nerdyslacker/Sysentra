@@ -49,6 +49,17 @@ func TestValidatePackageRequestAcceptsExactDriverSwitch(t *testing.T) {
 	}
 }
 
+func TestValidatePackageRequestAcceptsExactPCIDriverSwitch(t *testing.T) {
+	request := PackageRequest{
+		Version: APIVersion, RequestID: "request-1234", Operation: SwitchDriver,
+		Packages: []string{"nvidia"}, DriverBus: "PCI", DriverID: "10DE:2684",
+		SourceDriver: "nouveau", TargetDriver: "nvidia",
+	}
+	if err := request.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestValidatePackageRequestRejectsIncompleteDriverSwitch(t *testing.T) {
 	base := PackageRequest{
 		Version: APIVersion, RequestID: "request-1234", Operation: SwitchDriver,
@@ -59,7 +70,7 @@ func TestValidatePackageRequestRejectsIncompleteDriverSwitch(t *testing.T) {
 	requests[0].Packages = append(requests[0].Packages, "unrelated")
 	requests[1].SourceDriver = ""
 	requests[2].TargetDriver = requests[2].SourceDriver
-	requests[3].DriverBus = "PCI"
+	requests[3].DriverBus = "Thunderbolt"
 	for _, request := range requests {
 		if err := request.Validate(); err == nil {
 			t.Fatalf("accepted invalid driver switch: %#v", request)

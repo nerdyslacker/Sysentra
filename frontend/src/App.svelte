@@ -697,9 +697,12 @@
 
   async function openDriverSwitch(device: DriverDeviceView, candidate: DriverDeviceView['candidates'][number]) {
     if (focusMinimizedTransaction() || !candidate.canSwitch || !candidate.sourceModule) return;
+    const recovery = device.bus === 'PCI' && candidate.sourceModule === 'nouveau'
+      ? ' If NVIDIA does not bind after restart, start Sysentra from a TTY to trigger rollback, then restart again.'
+      : '';
     confirmation = {
       title: `Switch to ${candidate.module}`,
-      description: `Install ${candidate.package}, replace ${candidate.sourceModule} with ${candidate.module} for ${device.bus} ${device.id}, and rebuild every installed initramfs. The current driver remains active until restart.`,
+      description: `Install ${candidate.package}, replace ${candidate.sourceModule} with ${candidate.module} for ${device.bus} ${device.id}, and rebuild every installed initramfs. The current driver remains active until restart.${recovery}`,
       destructive: true
     };
     transactionPlan = null;

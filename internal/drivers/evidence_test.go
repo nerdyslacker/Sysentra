@@ -260,11 +260,12 @@ func TestAddsVoidFirmwareForDetectedGPUVendor(t *testing.T) {
 func TestAddsExactNVIDIACompatibleVoidDriver(t *testing.T) {
 	tests := []struct {
 		id, packageName string
+		canSwitch       bool
 	}{
-		{"10DE:2684", "nvidia"},
-		{"10DE:1B80", "nvidia580"},
-		{"10DE:1180", "nvidia470"},
-		{"10DE:0DE1", "nvidia390"},
+		{"10DE:2684", "nvidia", true},
+		{"10DE:1B80", "nvidia580", false},
+		{"10DE:1180", "nvidia470", false},
+		{"10DE:0DE1", "nvidia390", false},
 	}
 	for _, test := range tests {
 		t.Run(test.packageName, func(t *testing.T) {
@@ -277,10 +278,26 @@ func TestAddsExactNVIDIACompatibleVoidDriver(t *testing.T) {
 				t.Fatalf("candidates = %#v", devices[0].Candidates)
 			}
 			candidate := devices[0].Candidates[0]
-			if candidate.Package != test.packageName || candidate.CanInstall || candidate.CanSwitch || candidate.Reason == "" || !strings.Contains(candidate.Evidence, "NVIDIA supported-gpus") {
+			if candidate.Package != test.packageName || candidate.CanInstall || candidate.CanSwitch != test.canSwitch || (test.canSwitch && candidate.SourceModule != "nouveau") || (test.canSwitch && candidate.Reason != "") || (!test.canSwitch && candidate.Reason == "") || !strings.Contains(candidate.Evidence, "NVIDIA supported-gpus") {
 				t.Fatalf("candidate = %#v", candidate)
 			}
 		})
+	}
+}
+
+func TestSupportsOnlyExactCurrentNVIDIANouveauSwitch(t *testing.T) {
+	if !SupportedSwitch("PCI", "10DE:2684", "nouveau", "nvidia", "nvidia") {
+		t.Fatal("current NVIDIA GPU switch was rejected")
+	}
+	for _, request := range [][5]string{
+		{"PCI", "10DE:FFFF", "nouveau", "nvidia", "nvidia"},
+		{"PCI", "10DE:2684", "nouveau", "nvidia", "nvidia580"},
+		{"PCI", "10DE:2684", "i915", "nvidia", "nvidia"},
+		{"USB", "10DE:2684", "nouveau", "nvidia", "nvidia"},
+	} {
+		if SupportedSwitch(request[0], request[1], request[2], request[3], request[4]) {
+			t.Fatalf("unsupported NVIDIA switch accepted: %#v", request)
+		}
 	}
 }
 

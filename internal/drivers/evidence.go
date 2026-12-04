@@ -154,6 +154,9 @@ func driverSwitchPending(modprobeDir, dracutDir, sourceModule, targetModule stri
 }
 
 func SupportedSwitch(bus, id, sourceModule, targetModule, packageName string) bool {
+	if supportedNVIDIASwitch(bus, id, sourceModule, targetModule, packageName) {
+		return true
+	}
 	rules, err := parseRules(defaultRules)
 	if err != nil {
 		return false

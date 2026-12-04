@@ -145,6 +145,46 @@ func TestReconcileDriverSwitchWaitsForActualRestart(t *testing.T) {
 	}
 }
 
+func TestReconcileNVIDIASwitchConfirmsPCIBinding(t *testing.T) {
+	root, statePath, modprobeDir, dracutDir, _ := nvidiaDriverSwitchFixture(t, "nvidia")
+
+	result, err := reconcileDriverSwitch(context.Background(), &reconcileRunner{}, root, statePath, modprobeDir, dracutDir, "boot-after")
+
+	if err != nil || result != "confirmed" {
+		t.Fatalf("result=%q err=%v", result, err)
+	}
+	if _, err := os.Stat(statePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("state still exists: %v", err)
+	}
+}
+
+func TestReconcileNVIDIASwitchRollsBackNouveauBinding(t *testing.T) {
+	root, statePath, modprobeDir, dracutDir, request := nvidiaDriverSwitchFixture(t, "nouveau")
+	command := &reconcileRunner{}
+
+	result, err := reconcileDriverSwitch(context.Background(), command, root, statePath, modprobeDir, dracutDir, "boot-after")
+
+	if err != nil || result != "rolled-back" || command.dracutCalls != 1 {
+		t.Fatalf("result=%q calls=%d err=%v", result, command.dracutCalls, err)
+	}
+	for _, path := range driverSwitchPaths(modprobeDir, dracutDir, request.TargetDriver) {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("policy still exists: %s err=%v", path, err)
+		}
+	}
+}
+
+func TestReconcileNVIDIASwitchRollsBackUnboundPCIDevice(t *testing.T) {
+	root, statePath, modprobeDir, dracutDir, _ := nvidiaDriverSwitchFixture(t, "")
+	command := &reconcileRunner{}
+
+	result, err := reconcileDriverSwitch(context.Background(), command, root, statePath, modprobeDir, dracutDir, "boot-after")
+
+	if err != nil || result != "rolled-back" || command.dracutCalls != 1 {
+		t.Fatalf("result=%q calls=%d err=%v", result, command.dracutCalls, err)
+	}
+}
+
 func TestReconcileDriverSwitchRefusesModifiedPolicy(t *testing.T) {
 	root, statePath, modprobeDir, dracutDir, request := driverSwitchFixture(t, "rtw88_8821cu")
 	if err := os.WriteFile(driverSwitchPaths(modprobeDir, dracutDir, request.TargetDriver)[0], []byte("# changed\n"), 0o644); err != nil {
@@ -191,6 +231,43 @@ func driverSwitchFixture(t *testing.T, boundDriver string) (string, string, stri
 			}
 		}
 		if err := os.Symlink(driver, filepath.Join(intf, "driver")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root, statePath, modprobeDir, dracutDir, request
+}
+
+func nvidiaDriverSwitchFixture(t *testing.T, boundDriver string) (string, string, string, string, security.PackageRequest) {
+	t.Helper()
+	root := t.TempDir()
+	statePath := filepath.Join(root, "var", "lib", "sysentra", "driver-switch.json")
+	modprobeDir := filepath.Join(root, "etc", "modprobe.d")
+	dracutDir := filepath.Join(root, "etc", "dracut.conf.d")
+	if err := os.Mkdir(filepath.Join(root, "etc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	request := security.PackageRequest{Version: security.APIVersion, RequestID: "request-1234", Operation: security.SwitchDriver, Packages: []string{"nvidia"}, DriverBus: "PCI", DriverID: "10DE:2684", SourceDriver: "nouveau", TargetDriver: "nvidia"}
+	if _, err := stageDriverSwitch(modprobeDir, dracutDir, request); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDriverSwitchState(statePath, request, "boot-before"); err != nil {
+		t.Fatal(err)
+	}
+	device := filepath.Join(root, "bus", "pci", "devices", "0000:01:00.0")
+	if err := os.MkdirAll(device, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{"vendor": "0x10de\n", "device": "0x2684\n"} {
+		if err := os.WriteFile(filepath.Join(device, name), []byte(value), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if boundDriver != "" {
+		driver := filepath.Join(root, "bus", "pci", "drivers", boundDriver)
+		if err := os.MkdirAll(driver, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(driver, filepath.Join(device, "driver")); err != nil {
 			t.Fatal(err)
 		}
 	}
