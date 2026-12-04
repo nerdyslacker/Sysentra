@@ -53,7 +53,33 @@ func enrichNVIDIACompatibility(ctx context.Context, command runner.Runner, devic
 			Available:   available, Installed: installed, Active: driverContains(devices[index].Driver, "nvidia"),
 			CanUpdate: installed && available && installedVersion != repositoryVersion, CanSwitch: canSwitch, SwitchPending: pending, SourceModule: sourceModule, SourcePackage: sourcePackage,
 		})
+		if driverContains(devices[index].Driver, "nvidia") {
+			installedBranch := installedNVIDIAPackage(ctx, command)
+			if installedBranch != "" {
+				devices[index].Candidates = append(devices[index].Candidates, Candidate{
+					Module: "nouveau", Package: installedBranch,
+					Description: "Void in-tree nouveau driver for this GPU",
+					Evidence:    "Exact PCI ID " + devices[index].ID + " in NVIDIA supported-gpus metadata; installed proprietary branch is currently bound",
+					Available:   true, Installed: true, CanSwitch: supportedNVIDIASwitch(devices[index].Bus, devices[index].ID, "nvidia", "nouveau", installedBranch),
+					SourceModule: "nvidia", RemoveSource: true,
+				})
+			}
+		}
 	}
+}
+
+func installedNVIDIAPackage(ctx context.Context, command runner.Runner) string {
+	installed := ""
+	for _, packageName := range []string{"nvidia", "nvidia580", "nvidia470", "nvidia390"} {
+		if _, found := packageVersion(ctx, command, false, packageName); !found {
+			continue
+		}
+		if installed != "" {
+			return ""
+		}
+		installed = packageName
+	}
+	return installed
 }
 
 func SupportedNVIDIABranchSwitch(bus, id, sourcePackage, targetPackage string) bool {
@@ -86,11 +112,17 @@ func installedNVIDIABranch(ctx context.Context, command runner.Runner, target st
 }
 
 func supportedNVIDIASwitch(bus, id, sourceModule, targetModule, packageName string) bool {
-	if bus != "PCI" || sourceModule != "nouveau" || targetModule != "nvidia" {
+	if bus != "PCI" {
 		return false
 	}
 	compatible, _ := nvidiaPackage(Device{Bus: bus, ID: id, Category: "Video"})
-	return compatible == packageName
+	if sourceModule == "nouveau" && targetModule == "nvidia" {
+		return compatible == packageName
+	}
+	if sourceModule == "nvidia" && targetModule == "nouveau" && compatible != "" {
+		return packageName == "nvidia" || packageName == "nvidia580" || packageName == "nvidia470" || packageName == "nvidia390"
+	}
+	return false
 }
 
 func nvidiaPackage(device Device) (string, string) {

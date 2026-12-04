@@ -69,6 +69,21 @@ func (successfulSwitchRunner) Run(_ context.Context, name string, args ...string
 	}
 }
 
+type nvidiaReverseRunner struct{}
+
+func (nvidiaReverseRunner) Run(_ context.Context, name string, args ...string) (runner.Result, error) {
+	switch name {
+	case dracut:
+		return runner.Result{}, nil
+	case modinfo:
+		return runner.Result{Stdout: []byte("/usr/lib/modules/6.12/kernel/drivers/gpu/drm/nouveau/nouveau.ko.zst\n")}, nil
+	case lsinitrd:
+		return runner.Result{Stdout: []byte("usr/lib/modules/6.12/kernel/drivers/gpu/drm/nouveau/nouveau.ko.zst\n")}, nil
+	default:
+		return runner.Result{}, errors.New("unexpected command")
+	}
+}
+
 func TestApplyDriverSwitchPersistsRestartVerification(t *testing.T) {
 	root := t.TempDir()
 	modprobeDir, dracutDir := filepath.Join(root, "modprobe.d"), filepath.Join(root, "dracut.conf.d")
@@ -93,6 +108,21 @@ func TestNVIDIABranchSwitchNeverBlacklistsSharedModule(t *testing.T) {
 	contents := driverSwitchContents(request)
 	if len(contents) != 1 || strings.Contains(string(contents[0]), "blacklist") || !strings.Contains(string(contents[0]), "nvidia_modeset") {
 		t.Fatalf("contents = %q", contents)
+	}
+}
+
+func TestNVIDIAReverseSwitchStagesNouveau(t *testing.T) {
+	root := t.TempDir()
+	modprobeDir, dracutDir := filepath.Join(root, "modprobe.d"), filepath.Join(root, "dracut.conf.d")
+	request := security.PackageRequest{Version: security.APIVersion, RequestID: "request-1234", Operation: security.SwitchDriver, Packages: []string{"nvidia"}, DriverBus: "PCI", DriverID: "10DE:2684", SourceDriver: "nvidia", TargetDriver: "nouveau", RemoveSource: true}
+	statePath := filepath.Join(root, "state", "driver-switch.json")
+
+	if _, err := applyDriverSwitch(context.Background(), nvidiaReverseRunner{}, request, []string{"6.12"}, modprobeDir, dracutDir, statePath, "boot-before", "", func() error { return nil }, nil); err != nil {
+		t.Fatal(err)
+	}
+	contents := driverSwitchContents(request)
+	if err := validateDriverSwitchFiles(driverSwitchPathsForRequest(modprobeDir, dracutDir, request), contents); err != nil {
+		t.Fatalf("nouveau policy was not staged: %v", err)
 	}
 }
 
@@ -390,6 +420,32 @@ func TestReconcileDriverSwitchWaitsForActualRestart(t *testing.T) {
 
 func TestReconcileNVIDIASwitchConfirmsPCIBinding(t *testing.T) {
 	root, statePath, modprobeDir, dracutDir, _ := nvidiaDriverSwitchFixture(t, "nvidia")
+
+	result, err := reconcileDriverSwitch(context.Background(), &reconcileRunner{}, root, statePath, modprobeDir, dracutDir, "boot-after")
+
+	if err != nil || result != "confirmed" {
+		t.Fatalf("result=%q err=%v", result, err)
+	}
+	if _, err := os.Stat(statePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("state still exists: %v", err)
+	}
+}
+
+func TestReconcileNVIDIAReverseSwitchConfirmsNouveauBinding(t *testing.T) {
+	root, statePath, modprobeDir, dracutDir, forward := nvidiaDriverSwitchFixture(t, "nouveau")
+	if err := removeDriverSwitchFiles(driverSwitchPathsForRequest(modprobeDir, dracutDir, forward), driverSwitchContents(forward)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(statePath); err != nil {
+		t.Fatal(err)
+	}
+	reverse := security.PackageRequest{Version: security.APIVersion, RequestID: "request-1234", Operation: security.SwitchDriver, Packages: []string{"nvidia"}, DriverBus: "PCI", DriverID: "10DE:2684", SourceDriver: "nvidia", TargetDriver: "nouveau", RemoveSource: true}
+	if _, err := stageDriverSwitch(modprobeDir, dracutDir, reverse); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDriverSwitchState(statePath, reverse, "boot-before", ""); err != nil {
+		t.Fatal(err)
+	}
 
 	result, err := reconcileDriverSwitch(context.Background(), &reconcileRunner{}, root, statePath, modprobeDir, dracutDir, "boot-after")
 

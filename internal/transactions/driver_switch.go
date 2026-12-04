@@ -125,11 +125,15 @@ func writeExclusive(path string, contents []byte) error {
 }
 
 func applyDriverSwitch(ctx context.Context, commandRunner runner.Runner, request security.PackageRequest, kernels []string, modprobeDir, dracutDir, statePath, bootID, expectedVersion string, armRecovery func() error, output func(string), rollback ...driverPackageRollback) ([]string, error) {
-	policyRequest := driverPolicyRequest(request)
+	removesForwardPolicy := request.RemoveSource && request.TargetDriver != "nouveau"
+	policyRequest := request
+	if removesForwardPolicy {
+		policyRequest = driverPolicyRequest(request)
+	}
 	paths := driverSwitchPathsForRequest(modprobeDir, dracutDir, policyRequest)
 	contents := driverSwitchContents(policyRequest)
 	var err error
-	if request.RemoveSource {
+	if removesForwardPolicy {
 		if err = removeDriverSwitchFiles(paths, contents); err != nil {
 			return nil, err
 		}
@@ -146,6 +150,9 @@ func applyDriverSwitch(ctx context.Context, commandRunner runner.Runner, request
 	}
 	if rebuildErr == nil && request.RemoveSource {
 		rebuildErr = verifyKernelModules(ctx, commandRunner, kernels, []string{request.TargetDriver})
+	}
+	if rebuildErr == nil && request.RemoveSource && !removesForwardPolicy {
+		rebuildErr = verifyDriverSwitchInitramfs(ctx, commandRunner, kernels, []string{request.TargetDriver})
 	}
 	stateWritten := false
 	if rebuildErr == nil {
@@ -167,7 +174,7 @@ func applyDriverSwitch(ctx context.Context, commandRunner runner.Runner, request
 		stateErr = removeDriverSwitchState(statePath)
 	}
 	var rollbackErr error
-	if request.RemoveSource {
+	if removesForwardPolicy {
 		_, rollbackErr = stageDriverSwitch(modprobeDir, dracutDir, policyRequest)
 	} else {
 		rollbackErr = removeDriverSwitchFiles(paths, contents)
@@ -393,10 +400,14 @@ func reconcileDriverSwitch(ctx context.Context, commandRunner runner.Runner, sys
 	if !present || (bound == "" && request.DriverBus == "USB") {
 		return "pending", nil
 	}
-	policyRequest := driverPolicyRequest(request)
+	removesForwardPolicy := request.RemoveSource && request.TargetDriver != "nouveau"
+	policyRequest := request
+	if removesForwardPolicy {
+		policyRequest = driverPolicyRequest(request)
+	}
 	paths := driverSwitchPathsForRequest(modprobeDir, dracutDir, policyRequest)
 	contents := driverSwitchContents(policyRequest)
-	if !request.RemoveSource {
+	if !removesForwardPolicy {
 		if err := validateDriverSwitchFiles(paths, contents); err != nil {
 			return "", err
 		}
@@ -427,7 +438,7 @@ func reconcileDriverSwitch(ctx context.Context, commandRunner runner.Runner, sys
 	if err := rollback.Restore(ctx, commandRunner, nil); err != nil {
 		return "", err
 	}
-	if request.RemoveSource {
+	if removesForwardPolicy {
 		if _, err := stageDriverSwitch(modprobeDir, dracutDir, policyRequest); err != nil {
 			return "", err
 		}

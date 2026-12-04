@@ -318,8 +318,26 @@ func TestNVIDIARecommendationIdentifiesInstalledAlternativeBranch(t *testing.T) 
 
 	enrichNVIDIACompatibility(context.Background(), command, devices)
 
-	if len(devices[0].Candidates) != 1 || devices[0].Candidates[0].SourcePackage != "nvidia470" || !devices[0].Candidates[0].CanSwitch || devices[0].Candidates[0].SourceModule != "nvidia" {
+	if len(devices[0].Candidates) != 2 || devices[0].Candidates[0].SourcePackage != "nvidia470" || !devices[0].Candidates[0].CanSwitch || devices[0].Candidates[0].SourceModule != "nvidia" {
 		t.Fatalf("candidate = %#v", devices[0].Candidates)
+	}
+}
+
+func TestOffersInstalledNVIDIABranchSwitchToNouveau(t *testing.T) {
+	command := evidenceRunner{
+		"xbps-query -p pkgver nvidia":    {Stdout: []byte("nvidia-590.48.01_1\n")},
+		"xbps-query -R -p pkgver nvidia": {Stdout: []byte("nvidia-590.48.01_1\n")},
+	}
+	devices := []Device{{Bus: "PCI", ID: "10DE:2684", Category: "Video", Driver: "nvidia"}}
+
+	enrichNVIDIACompatibility(context.Background(), command, devices)
+
+	if len(devices[0].Candidates) != 2 {
+		t.Fatalf("candidates = %#v", devices[0].Candidates)
+	}
+	reverse := devices[0].Candidates[1]
+	if !reverse.CanSwitch || !reverse.RemoveSource || reverse.Package != "nvidia" || reverse.SourceModule != "nvidia" || reverse.Module != "nouveau" {
+		t.Fatalf("reverse candidate = %#v", reverse)
 	}
 }
 
@@ -329,6 +347,8 @@ func TestSupportsExactNVIDIANouveauSwitches(t *testing.T) {
 		{"PCI", "10DE:1B80", "nouveau", "nvidia", "nvidia580"},
 		{"PCI", "10DE:1180", "nouveau", "nvidia", "nvidia470"},
 		{"PCI", "10DE:0DE1", "nouveau", "nvidia", "nvidia390"},
+		{"PCI", "10DE:2684", "nvidia", "nouveau", "nvidia"},
+		{"PCI", "10DE:1B80", "nvidia", "nouveau", "nvidia580"},
 	} {
 		if !SupportedSwitch(request[0], request[1], request[2], request[3], request[4]) {
 			t.Fatalf("supported NVIDIA switch rejected: %#v", request)

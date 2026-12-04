@@ -8,7 +8,7 @@ import (
 
 const (
 	APIVersion       = 1
-	HelperAPIVersion = 29
+	HelperAPIVersion = 30
 )
 
 type Operation string

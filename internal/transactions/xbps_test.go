@@ -651,6 +651,18 @@ func TestReverseDriverSwitchUsesReviewedPackageRemoval(t *testing.T) {
 	}
 }
 
+func TestNVIDIAReverseSwitchRecursivelyRemovesDriverStack(t *testing.T) {
+	request := security.PackageRequest{Operation: security.SwitchDriver, Packages: []string{"nvidia470"}, DriverBus: "PCI", SourceDriver: "nvidia", TargetDriver: "nouveau", RemoveSource: true}
+	name, args, err := executionCommand(request)
+	if err != nil || name != xbpsRemove || !reflect.DeepEqual(args, []string{"--recursive", "--yes", "nvidia470"}) {
+		t.Fatalf("command=%s args=%#v err=%v", name, args, err)
+	}
+	name, args, native := previewCommand(request)
+	if !native || name != xbpsRemove || !reflect.DeepEqual(args, []string{"--dry-run", "--recursive", "--yes", "nvidia470"}) {
+		t.Fatalf("preview=%s args=%#v native=%v", name, args, native)
+	}
+}
+
 func TestParseNativeChangesBuildsRowsAndTotals(t *testing.T) {
 	lines := []string{
 		"0ad-data-0.28.0_1 install x86_64 https://repo/current 3602349060 1712633917",

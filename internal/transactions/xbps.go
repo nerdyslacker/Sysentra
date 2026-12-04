@@ -482,6 +482,13 @@ func verifyPackageResult(ctx context.Context, commandRunner runner.Runner, plan 
 		}
 	case security.SwitchDriver:
 		if request.RemoveSource {
+			for _, change := range plan.Changes {
+				if change.Action == "remove" {
+					if err := verifyRemovedPackage(ctx, commandRunner, change.Package); err != nil {
+						return err
+					}
+				}
+			}
 			for _, name := range request.Packages {
 				if err := verifyRemovedPackage(ctx, commandRunner, name); err != nil {
 					return err
@@ -647,6 +654,9 @@ func executionCommand(request security.PackageRequest) (string, []string, error)
 		return xbpsInstall, append([]string{"--yes", "--update"}, request.Packages...), nil
 	case security.SwitchDriver:
 		if request.RemoveSource {
+			if request.DriverBus == "PCI" && request.SourceDriver == "nvidia" && request.TargetDriver == "nouveau" {
+				return xbpsRemove, append([]string{"--recursive", "--yes"}, request.Packages...), nil
+			}
 			return xbpsRemove, append([]string{"--yes"}, request.Packages...), nil
 		}
 		return xbpsInstall, append([]string{"--yes"}, request.Packages...), nil
@@ -1010,6 +1020,9 @@ func previewCommand(request security.PackageRequest) (string, []string, bool) {
 		args = []string{"--dry-run", "--yes", "--update"}
 	case security.SwitchDriver:
 		if request.RemoveSource {
+			if request.DriverBus == "PCI" && request.SourceDriver == "nvidia" && request.TargetDriver == "nouveau" {
+				return xbpsRemove, append([]string{"--dry-run", "--recursive", "--yes"}, request.Packages...), true
+			}
 			return xbpsRemove, append([]string{"--dry-run", "--yes"}, request.Packages...), true
 		}
 		args = []string{"--dry-run", "--yes"}
