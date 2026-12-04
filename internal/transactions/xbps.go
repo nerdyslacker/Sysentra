@@ -161,7 +161,7 @@ func (e *XBPSExecutor) commit(ctx context.Context, plan Plan, output func(string
 		if err != nil {
 			return Result{}, restoreDriverPackages(ctx, e.runner, driverRollback, fmt.Errorf("read boot ID before staging: %w", err), output)
 		}
-		diagnostics, err := applyDriverSwitch(ctx, e.runner, plan.Request, kernels, e.modprobeDir, e.dracutDir, e.driverState, strings.TrimSpace(string(bootID)), e.armDriverRecovery, output, driverRollback)
+		diagnostics, err := applyDriverSwitch(ctx, e.runner, plan.Request, kernels, e.modprobeDir, e.dracutDir, e.driverState, strings.TrimSpace(string(bootID)), driverTargetModuleVersion(plan), e.armDriverRecovery, output, driverRollback)
 		if err != nil {
 			return Result{}, restoreDriverPackages(ctx, e.runner, driverRollback, err, output)
 		}
@@ -174,6 +174,21 @@ func (e *XBPSExecutor) commit(ctx context.Context, plan Plan, output func(string
 		}
 	}
 	return Result{RequestID: plan.Request.RequestID, Operation: plan.Request.Operation, Diagnostics: boundedLines(commandResult.Stdout, commandResult.Stderr)}, nil
+}
+
+func driverTargetModuleVersion(plan Plan) string {
+	if plan.Request.TargetDriver != "nvidia" {
+		return ""
+	}
+	for _, change := range plan.Changes {
+		if change.Package != plan.Request.Packages[0] || change.ToVersion == "" {
+			continue
+		}
+		if revision := strings.LastIndexByte(change.ToVersion, '_'); revision > 0 {
+			return change.ToVersion[:revision]
+		}
+	}
+	return ""
 }
 
 func verifyInstalledDriverPackages(ctx context.Context, commandRunner runner.Runner, packages, modules, kernels []string, initramfsModules map[string]bool) error {

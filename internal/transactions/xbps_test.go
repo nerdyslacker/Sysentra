@@ -189,6 +189,16 @@ func TestNVIDIASwitchRequiresEveryDisplayModuleInInitramfs(t *testing.T) {
 	}
 }
 
+func TestDriverTargetModuleVersionUsesReviewedNVIDIAPackageVersion(t *testing.T) {
+	plan := Plan{
+		Request: security.PackageRequest{Packages: []string{"nvidia470"}, TargetDriver: "nvidia"},
+		Changes: []Change{{Package: "nvidia470", ToVersion: "470.256.02_1"}},
+	}
+	if version := driverTargetModuleVersion(plan); version != "470.256.02" {
+		t.Fatalf("version = %q", version)
+	}
+}
+
 type failingDracutRunner struct{ calls int }
 
 func (r *failingDracutRunner) Run(_ context.Context, name string, args ...string) (runner.Result, error) {
@@ -212,7 +222,7 @@ func TestFailedDriverInitramfsRebuildRemovesStagedPolicy(t *testing.T) {
 	}
 	command := &failingDracutRunner{}
 	request := security.PackageRequest{SourceDriver: "rtw88_8821cu", TargetDriver: "8821cu"}
-	if _, err := applyDriverSwitch(context.Background(), command, request, nil, modprobeDir, dracutDir, filepath.Join(root, "driver-switch.json"), "boot-before", func() error { return nil }, nil); err == nil {
+	if _, err := applyDriverSwitch(context.Background(), command, request, nil, modprobeDir, dracutDir, filepath.Join(root, "driver-switch.json"), "boot-before", "", func() error { return nil }, nil); err == nil {
 		t.Fatal("failed initramfs rebuild was accepted")
 	}
 	if command.calls != 2 {

@@ -30,6 +30,7 @@ type driverSwitchState struct {
 	BootID             string                  `json:"bootId"`
 	RollbackRepository string                  `json:"rollbackRepository,omitempty"`
 	RollbackPackages   []string                `json:"rollbackPackages,omitempty"`
+	ExpectedVersion    string                  `json:"expectedDriverVersion,omitempty"`
 }
 
 func validateDriverSwitchHardware(root string, request security.PackageRequest) error {
@@ -112,7 +113,7 @@ func writeExclusive(path string, contents []byte) error {
 	return err
 }
 
-func applyDriverSwitch(ctx context.Context, commandRunner runner.Runner, request security.PackageRequest, kernels []string, modprobeDir, dracutDir, statePath, bootID string, armRecovery func() error, output func(string), rollback ...driverPackageRollback) ([]string, error) {
+func applyDriverSwitch(ctx context.Context, commandRunner runner.Runner, request security.PackageRequest, kernels []string, modprobeDir, dracutDir, statePath, bootID, expectedVersion string, armRecovery func() error, output func(string), rollback ...driverPackageRollback) ([]string, error) {
 	paths, err := stageDriverSwitch(modprobeDir, dracutDir, request)
 	if err != nil {
 		return nil, err
@@ -127,7 +128,7 @@ func applyDriverSwitch(ctx context.Context, commandRunner runner.Runner, request
 	}
 	stateWritten := false
 	if rebuildErr == nil {
-		rebuildErr = writeDriverSwitchState(statePath, request, bootID, rollback...)
+		rebuildErr = writeDriverSwitchState(statePath, request, bootID, expectedVersion, rollback...)
 		stateWritten = rebuildErr == nil
 	}
 	if rebuildErr == nil {
@@ -246,7 +247,7 @@ func verifyDriverSwitchInitramfs(ctx context.Context, commandRunner runner.Runne
 	return nil
 }
 
-func writeDriverSwitchState(path string, request security.PackageRequest, bootID string, rollback ...driverPackageRollback) error {
+func writeDriverSwitchState(path string, request security.PackageRequest, bootID, expectedVersion string, rollback ...driverPackageRollback) error {
 	if err := request.Validate(); err != nil || !drivers.SupportedSwitch(request.DriverBus, request.DriverID, request.SourceDriver, request.TargetDriver, request.Packages[0]) {
 		return errors.New("refusing invalid driver switch state")
 	}
@@ -264,7 +265,10 @@ func writeDriverSwitchState(path string, request security.PackageRequest, bootID
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o022 != 0 || !owned || stat.Uid != uint32(os.Geteuid()) {
 		return errors.New("driver switch state directory is unsafe")
 	}
-	state := driverSwitchState{Request: request, BootID: bootID}
+	if !validExpectedDriverVersion(request, expectedVersion) {
+		return errors.New("refusing invalid expected driver version")
+	}
+	state := driverSwitchState{Request: request, BootID: bootID, ExpectedVersion: expectedVersion}
 	if len(rollback) > 0 {
 		state.RollbackRepository = rollback[0].repository
 		state.RollbackPackages = append([]string(nil), rollback[0].packages...)
@@ -316,7 +320,7 @@ func reconcileDriverSwitch(ctx context.Context, commandRunner runner.Runner, sys
 		return "", err
 	}
 	var state driverSwitchState
-	if err := json.Unmarshal(data, &state); err != nil || state.Request.Validate() != nil || strings.TrimSpace(state.BootID) == "" || !drivers.SupportedSwitch(state.Request.DriverBus, state.Request.DriverID, state.Request.SourceDriver, state.Request.TargetDriver, state.Request.Packages[0]) {
+	if err := json.Unmarshal(data, &state); err != nil || state.Request.Validate() != nil || strings.TrimSpace(state.BootID) == "" || !drivers.SupportedSwitch(state.Request.DriverBus, state.Request.DriverID, state.Request.SourceDriver, state.Request.TargetDriver, state.Request.Packages[0]) || !validExpectedDriverVersion(state.Request, state.ExpectedVersion) {
 		return "", errors.New("invalid pending driver switch state")
 	}
 	rollback, err := driverRollbackFromState(statePath, state)
@@ -335,7 +339,15 @@ func reconcileDriverSwitch(ctx context.Context, commandRunner runner.Runner, sys
 	if err := validateDriverSwitchFiles(paths, driverSwitchContents(request)); err != nil {
 		return "", err
 	}
-	if driverContainsModule(bound, request.TargetDriver) {
+	targetActive := driverContainsModule(bound, request.TargetDriver)
+	if targetActive && state.ExpectedVersion != "" {
+		result, err := commandRunner.Run(ctx, modinfo, "-F", "version", request.TargetDriver)
+		if err != nil {
+			return "", fmt.Errorf("read loaded target driver version: %w", err)
+		}
+		targetActive = strings.TrimSpace(string(result.Stdout)) == state.ExpectedVersion
+	}
+	if targetActive {
 		if err := removeDriverPackageRollback(statePath, rollback); err != nil {
 			return "", err
 		}
@@ -361,6 +373,13 @@ func reconcileDriverSwitch(ctx context.Context, commandRunner runner.Runner, sys
 		return "", err
 	}
 	return "rolled-back", nil
+}
+
+func validExpectedDriverVersion(request security.PackageRequest, version string) bool {
+	if version == "" {
+		return true
+	}
+	return request.TargetDriver == "nvidia" && len(version) <= 128 && !strings.ContainsAny(version, " /\\\t\r\n")
 }
 
 func driverRollbackFromState(statePath string, state driverSwitchState) (driverPackageRollback, error) {

@@ -35,6 +35,21 @@ func (r *packageRollbackReconcileRunner) Run(_ context.Context, name string, arg
 	return runner.Result{}, errors.New("unexpected command")
 }
 
+type nvidiaVersionRunner struct{ version string }
+
+func (r nvidiaVersionRunner) Run(_ context.Context, name string, args ...string) (runner.Result, error) {
+	if name == modinfo {
+		return runner.Result{Stdout: []byte(r.version + "\n")}, nil
+	}
+	if name == dracut || name == xbpsInstall {
+		return runner.Result{}, nil
+	}
+	if name == xbpsQuery {
+		return runner.Result{Stdout: []byte("nvidia470-470.256.02_1\n")}, nil
+	}
+	return runner.Result{}, errors.New("unexpected command")
+}
+
 type successfulSwitchRunner struct{}
 
 func (successfulSwitchRunner) Run(_ context.Context, name string, args ...string) (runner.Result, error) {
@@ -65,7 +80,7 @@ func TestApplyDriverSwitchPersistsRestartVerification(t *testing.T) {
 	statePath := filepath.Join(root, "state", "driver-switch.json")
 	request := security.PackageRequest{Version: security.APIVersion, RequestID: "request-1234", Operation: security.SwitchDriver, Packages: []string{"rtl8821cu-dkms"}, DriverBus: "USB", DriverID: "0BDA:C811", SourceDriver: "rtw88_8821cu", TargetDriver: "8821cu"}
 
-	if _, err := applyDriverSwitch(context.Background(), successfulSwitchRunner{}, request, []string{"6.12"}, modprobeDir, dracutDir, statePath, "boot-before", func() error { return nil }, nil); err != nil {
+	if _, err := applyDriverSwitch(context.Background(), successfulSwitchRunner{}, request, []string{"6.12"}, modprobeDir, dracutDir, statePath, "boot-before", "", func() error { return nil }, nil); err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Stat(statePath); err != nil || info.Mode().Perm() != 0o600 {
@@ -153,7 +168,7 @@ func TestFailedRecoveryArmingRollsBackStagedSwitch(t *testing.T) {
 	statePath := filepath.Join(root, "state", "driver-switch.json")
 	request := security.PackageRequest{Version: security.APIVersion, RequestID: "request-1234", Operation: security.SwitchDriver, Packages: []string{"rtl8821cu-dkms"}, DriverBus: "USB", DriverID: "0BDA:C811", SourceDriver: "rtw88_8821cu", TargetDriver: "8821cu"}
 
-	_, err := applyDriverSwitch(context.Background(), successfulSwitchRunner{}, request, []string{"6.12"}, modprobeDir, dracutDir, statePath, "boot-before", func() error { return errors.New("unavailable") }, nil)
+	_, err := applyDriverSwitch(context.Background(), successfulSwitchRunner{}, request, []string{"6.12"}, modprobeDir, dracutDir, statePath, "boot-before", "", func() error { return errors.New("unavailable") }, nil)
 
 	if err == nil || !strings.Contains(err.Error(), "arm early driver recovery") {
 		t.Fatalf("err = %v", err)
@@ -211,7 +226,7 @@ func TestReconcileDriverSwitchRestoresRemovedPackagesAfterRestart(t *testing.T) 
 		t.Fatal(err)
 	}
 	rollback := driverPackageRollback{repository: rollbackRepository, packages: []string{"rtl8821cu-dkms-5.12_1"}}
-	if err := writeDriverSwitchState(statePath, request, "boot-before", rollback); err != nil {
+	if err := writeDriverSwitchState(statePath, request, "boot-before", "", rollback); err != nil {
 		t.Fatal(err)
 	}
 	command := &packageRollbackReconcileRunner{}
@@ -240,7 +255,7 @@ func TestReconcileDriverSwitchDeletesRollbackRepositoryAfterSuccess(t *testing.T
 		t.Fatal(err)
 	}
 	rollback := driverPackageRollback{repository: rollbackRepository, packages: []string{"rtl8821cu-dkms-5.12_1"}}
-	if err := writeDriverSwitchState(statePath, request, "boot-before", rollback); err != nil {
+	if err := writeDriverSwitchState(statePath, request, "boot-before", "", rollback); err != nil {
 		t.Fatal(err)
 	}
 
@@ -315,6 +330,22 @@ func TestReconcileNVIDIASwitchConfirmsPCIBinding(t *testing.T) {
 	}
 }
 
+func TestReconcileNVIDIASwitchRejectsWrongLoadedBranchVersion(t *testing.T) {
+	root, statePath, modprobeDir, dracutDir, request := nvidiaDriverSwitchFixture(t, "nvidia")
+	if err := os.Remove(statePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDriverSwitchState(statePath, request, "boot-before", "590.48.01"); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := reconcileDriverSwitch(context.Background(), nvidiaVersionRunner{version: "470.256.02"}, root, statePath, modprobeDir, dracutDir, "boot-after")
+
+	if err != nil || result != "rolled-back" {
+		t.Fatalf("result=%q err=%v", result, err)
+	}
+}
+
 func TestReconcileNVIDIASwitchRollsBackNouveauBinding(t *testing.T) {
 	root, statePath, modprobeDir, dracutDir, request := nvidiaDriverSwitchFixture(t, "nouveau")
 	command := &reconcileRunner{}
@@ -370,7 +401,7 @@ func driverSwitchFixture(t *testing.T, boundDriver string) (string, string, stri
 	if _, err := stageDriverSwitch(modprobeDir, dracutDir, request); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeDriverSwitchState(statePath, request, "boot-before"); err != nil {
+	if err := writeDriverSwitchState(statePath, request, "boot-before", ""); err != nil {
 		t.Fatal(err)
 	}
 	if boundDriver != "" {
@@ -407,7 +438,7 @@ func nvidiaDriverSwitchFixture(t *testing.T, boundDriver string) (string, string
 	if _, err := stageDriverSwitch(modprobeDir, dracutDir, request); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeDriverSwitchState(statePath, request, "boot-before"); err != nil {
+	if err := writeDriverSwitchState(statePath, request, "boot-before", ""); err != nil {
 		t.Fatal(err)
 	}
 	device := filepath.Join(root, "bus", "pci", "devices", "0000:01:00.0")
