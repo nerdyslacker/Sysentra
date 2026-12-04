@@ -204,19 +204,25 @@ func enrichVendorFirmware(ctx context.Context, command runner.Runner, devices []
 }
 
 func enrichPeripheralSupport(ctx context.Context, command runner.Runner, devices []Device) {
-	type supportPackage struct{ name, description string }
+	type supportPackage struct {
+		name, description string
+		vendorSpecific    bool
+	}
 	for index := range devices {
 		packages := []supportPackage{}
 		switch devices[index].Category {
 		case "Printers":
-			packages = append(packages, supportPackage{"cups", "CUPS printing service"}, supportPackage{"cups-filters", "CUPS format conversion and driverless printing filters"})
+			packages = append(packages, supportPackage{name: "cups", description: "CUPS printing service"}, supportPackage{name: "cups-filters", description: "CUPS format conversion and driverless printing filters"})
 			if strings.Contains(strings.ToLower(devices[index].Modalias), "ic07isc01ip04") {
-				packages = append(packages, supportPackage{"ipp-usb", "IPP-over-USB printer support"})
+				packages = append(packages, supportPackage{name: "ipp-usb", description: "IPP-over-USB printer support"})
+			}
+			if name, description := printerVendorPackage(devices[index].Name); name != "" {
+				packages = append(packages, supportPackage{name: name, description: description, vendorSpecific: true})
 			}
 		case "Scanners":
-			packages = append(packages, supportPackage{"sane", "SANE scanner support"})
+			packages = append(packages, supportPackage{name: "sane", description: "SANE scanner support"})
 			if devices[index].Bus == "Network" {
-				packages = append(packages, supportPackage{"sane-airscan", "Driverless eSCL and WSD network scanner support"})
+				packages = append(packages, supportPackage{name: "sane-airscan", description: "Driverless eSCL and WSD network scanner support"})
 			}
 		}
 		for _, support := range packages {
@@ -225,13 +231,34 @@ func enrichPeripheralSupport(ctx context.Context, command runner.Runner, devices
 			if !installed && !available {
 				continue
 			}
+			evidence := "Detected " + strings.ToLower(devices[index].Category) + " device; generic support package found in an enabled XBPS repository"
+			if support.vendorSpecific {
+				evidence = "Detected printer " + devices[index].Name + "; vendor support package found in an enabled XBPS repository"
+			}
 			devices[index].Candidates = append(devices[index].Candidates, Candidate{
 				Package: support.name, Version: installedVersion, NewVersion: repositoryVersion, Description: support.description,
-				Evidence:  "Detected " + strings.ToLower(devices[index].Category) + " device; generic support package found in an enabled XBPS repository",
+				Evidence:  evidence,
 				Available: available, Installed: installed, CanInstall: available && !installed, CanUpdate: installed && available && installedVersion != repositoryVersion,
 			})
 		}
 	}
+}
+
+func printerVendorPackage(name string) (string, string) {
+	words := strings.FieldsFunc(strings.ToLower(name), func(char rune) bool {
+		return char < 'a' || char > 'z'
+	})
+	for _, word := range words {
+		switch word {
+		case "hp", "hewlett":
+			return "hplip", "HP Linux printing and imaging support"
+		case "epson":
+			return "epson-inkjet-printer-escpr", "Epson ESC/P-R printer driver"
+		case "canon":
+			return "cnijfilter2", "Canon IJ printer driver"
+		}
+	}
+	return "", ""
 }
 
 func firmwarePackage(device Device) string {

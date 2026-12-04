@@ -263,9 +263,9 @@ func TestAddsExactNVIDIACompatibleVoidDriver(t *testing.T) {
 		canSwitch       bool
 	}{
 		{"10DE:2684", "nvidia", true},
-		{"10DE:1B80", "nvidia580", false},
-		{"10DE:1180", "nvidia470", false},
-		{"10DE:0DE1", "nvidia390", false},
+		{"10DE:1B80", "nvidia580", true},
+		{"10DE:1180", "nvidia470", true},
+		{"10DE:0DE1", "nvidia390", true},
 	}
 	for _, test := range tests {
 		t.Run(test.packageName, func(t *testing.T) {
@@ -285,13 +285,21 @@ func TestAddsExactNVIDIACompatibleVoidDriver(t *testing.T) {
 	}
 }
 
-func TestSupportsOnlyExactCurrentNVIDIANouveauSwitch(t *testing.T) {
-	if !SupportedSwitch("PCI", "10DE:2684", "nouveau", "nvidia", "nvidia") {
-		t.Fatal("current NVIDIA GPU switch was rejected")
+func TestSupportsExactNVIDIANouveauSwitches(t *testing.T) {
+	for _, request := range [][5]string{
+		{"PCI", "10DE:2684", "nouveau", "nvidia", "nvidia"},
+		{"PCI", "10DE:1B80", "nouveau", "nvidia", "nvidia580"},
+		{"PCI", "10DE:1180", "nouveau", "nvidia", "nvidia470"},
+		{"PCI", "10DE:0DE1", "nouveau", "nvidia", "nvidia390"},
+	} {
+		if !SupportedSwitch(request[0], request[1], request[2], request[3], request[4]) {
+			t.Fatalf("supported NVIDIA switch rejected: %#v", request)
+		}
 	}
 	for _, request := range [][5]string{
 		{"PCI", "10DE:FFFF", "nouveau", "nvidia", "nvidia"},
 		{"PCI", "10DE:2684", "nouveau", "nvidia", "nvidia580"},
+		{"PCI", "10DE:1B80", "nouveau", "nvidia", "nvidia470"},
 		{"PCI", "10DE:2684", "i915", "nvidia", "nvidia"},
 		{"USB", "10DE:2684", "nouveau", "nvidia", "nvidia"},
 	} {
@@ -433,6 +441,39 @@ func TestAddsRepositoryVerifiedPrinterAndScannerSupport(t *testing.T) {
 				t.Fatalf("candidate = %#v", candidate)
 			}
 		}
+	}
+}
+
+func TestAddsRepositoryVerifiedVendorPrinterSupport(t *testing.T) {
+	tests := []struct{ name, packageName string }{
+		{"HP LaserJet Pro", "hplip"},
+		{"EPSON L3150", "epson-inkjet-printer-escpr"},
+		{"Canon PIXMA G3410", "cnijfilter2"},
+	}
+	for _, test := range tests {
+		t.Run(test.packageName, func(t *testing.T) {
+			command := evidenceRunner{
+				"xbps-query -R -p pkgver " + test.packageName: {Stdout: []byte(test.packageName + "-1_1\n")},
+			}
+			devices := []Device{{Bus: "Network", ID: "printer.local:631", Category: "Printers", Name: test.name}}
+
+			enrichPeripheralSupport(context.Background(), command, devices)
+
+			if len(devices[0].Candidates) != 1 || devices[0].Candidates[0].Package != test.packageName || !devices[0].Candidates[0].CanInstall || !strings.Contains(devices[0].Candidates[0].Evidence, test.name) {
+				t.Fatalf("candidates = %#v", devices[0].Candidates)
+			}
+		})
+	}
+}
+
+func TestDoesNotGuessVendorPrinterPackage(t *testing.T) {
+	command := evidenceRunner{"xbps-query -R -p pkgver hplip": {Stdout: []byte("hplip-1_1\n")}}
+	devices := []Device{{Bus: "Network", ID: "printer.local:631", Category: "Printers", Name: "Office Printer"}}
+
+	enrichPeripheralSupport(context.Background(), command, devices)
+
+	if len(devices[0].Candidates) != 0 {
+		t.Fatalf("candidates = %#v", devices[0].Candidates)
 	}
 }
 

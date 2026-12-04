@@ -161,15 +161,18 @@ func TestStageDriverSwitchRefusesExistingConfiguration(t *testing.T) {
 }
 
 func TestNVIDIASwitchForcesDisplayModulesAndVerifiesDKMSSubpackage(t *testing.T) {
-	request := security.PackageRequest{Packages: []string{"nvidia"}, DriverBus: "PCI", DriverID: "10DE:2684", SourceDriver: "nouveau", TargetDriver: "nvidia"}
+	request := security.PackageRequest{Packages: []string{"nvidia580"}, DriverBus: "PCI", DriverID: "10DE:1B80", SourceDriver: "nouveau", TargetDriver: "nvidia"}
 	contents := driverSwitchContents(request)
 
 	if len(contents) != 2 || !strings.Contains(string(contents[1]), "nvidia nvidia_modeset nvidia_drm nvidia_uvm") {
 		t.Fatalf("contents = %q", contents)
 	}
 	packages := driverVerificationPackages(request)
-	if !reflect.DeepEqual(packages, []string{"nvidia-dkms"}) {
+	if !reflect.DeepEqual(packages, []string{"nvidia580-dkms"}) {
 		t.Fatalf("packages = %#v", packages)
+	}
+	if project := driverDKMSProject(packages[0]); project != "nvidia/" {
+		t.Fatalf("project = %q", project)
 	}
 }
 

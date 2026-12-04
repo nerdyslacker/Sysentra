@@ -223,8 +223,8 @@ func driverSwitchModules(request security.PackageRequest) []string {
 }
 
 func driverVerificationPackages(request security.PackageRequest) []string {
-	if request.DriverBus == "PCI" && len(request.Packages) == 1 && request.Packages[0] == "nvidia" {
-		return []string{"nvidia-dkms"}
+	if request.DriverBus == "PCI" && request.SourceDriver == "nouveau" && request.TargetDriver == "nvidia" && len(request.Packages) == 1 {
+		return []string{request.Packages[0] + "-dkms"}
 	}
 	return request.Packages
 }

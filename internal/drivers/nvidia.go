@@ -51,7 +51,7 @@ func enrichNVIDIACompatibility(ctx context.Context, command runner.Runner, devic
 }
 
 func supportedNVIDIASwitch(bus, id, sourceModule, targetModule, packageName string) bool {
-	if bus != "PCI" || sourceModule != "nouveau" || targetModule != "nvidia" || packageName != "nvidia" {
+	if bus != "PCI" || sourceModule != "nouveau" || targetModule != "nvidia" {
 		return false
 	}
 	compatible, _ := nvidiaPackage(Device{Bus: bus, ID: id, Category: "Video"})

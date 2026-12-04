@@ -175,7 +175,7 @@ func verifyInstalledDriverPackages(ctx context.Context, commandRunner runner.Run
 		if !strings.Contains(string(files.Stdout), "/usr/src/") || !strings.Contains(string(files.Stdout), "/dkms.conf") {
 			return fmt.Errorf("package %s does not contain DKMS source evidence", packageName)
 		}
-		project := strings.TrimSuffix(packageName, "-dkms") + "/"
+		project := driverDKMSProject(packageName)
 		for _, kernel := range kernels {
 			installed := false
 			for _, line := range strings.Split(string(status.Stdout), "\n") {
@@ -204,6 +204,15 @@ func verifyInstalledDriverPackages(ctx context.Context, commandRunner runner.Run
 		}
 	}
 	return nil
+}
+
+func driverDKMSProject(packageName string) string {
+	switch packageName {
+	case "nvidia-dkms", "nvidia580-dkms", "nvidia470-dkms", "nvidia390-dkms":
+		return "nvidia/"
+	default:
+		return strings.TrimSuffix(packageName, "-dkms") + "/"
+	}
 }
 
 func requiredDracutModules(mainPath, configDir string) map[string]bool {
