@@ -21,8 +21,8 @@ func NewFlatpakRemoteService(manager *flatpakremote.Manager) *FlatpakRemoteServi
 	return &FlatpakRemoteService{manager: manager}
 }
 
-func (s *FlatpakRemoteService) ListFlatpakRemotes() ([]FlatpakRemoteView, error) {
-	remotes, err := s.manager.List(context.Background())
+func (s *FlatpakRemoteService) ListFlatpakRemotes(ctx context.Context) ([]FlatpakRemoteView, error) {
+	remotes, err := s.manager.List(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -37,5 +37,5 @@ func (s *FlatpakRemoteService) ChangeFlatpakRemote(operation, name, remoteURL st
 	if err := s.manager.Change(context.Background(), operation, name, remoteURL); err != nil {
 		return nil, err
 	}
-	return s.ListFlatpakRemotes()
+	return s.ListFlatpakRemotes(context.Background())
 }

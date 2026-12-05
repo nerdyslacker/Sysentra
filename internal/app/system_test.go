@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -81,13 +82,29 @@ type firmwareReaderStub struct{ catalog firmware.Catalog }
 
 type driverReaderStub struct{ catalog drivers.Catalog }
 
+type cancelledDriverReaderStub struct{}
+
 func (s firmwareReaderStub) List(context.Context) (firmware.Catalog, error) { return s.catalog, nil }
 func (s driverReaderStub) List(context.Context) (drivers.Catalog, error)    { return s.catalog, nil }
+func (cancelledDriverReaderStub) List(ctx context.Context) (drivers.Catalog, error) {
+	return drivers.Catalog{}, ctx.Err()
+}
+
+func TestSystemInventoryPropagatesCancelledRequestContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	service := NewSystemService(nil, nil, nil, nil, nil, nil, nil, cancelledDriverReaderStub{}, nil, nil, nil, nil, nil, nil, nil)
+
+	_, err := service.ListDrivers(ctx)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("ListDrivers error = %v, want context cancellation", err)
+	}
+}
 
 func TestDriverCatalogPreservesVerifiedPackageActions(t *testing.T) {
 	device := drivers.Device{Bus: "USB", ID: "0BDA:C811", Candidates: []drivers.Candidate{{Module: "8821cu", Package: "rtl8821cu-dkms", Available: true, CanSwitch: true, SourceModule: "rtw88_8821cu", SourcePackage: "linux", Evidence: "Exact USB ID", Service: "qemu-ga", CanEnable: true}}}
 	service := NewSystemService(nil, nil, nil, nil, nil, nil, nil, driverReaderStub{catalog: drivers.Catalog{Devices: []drivers.Device{device}}}, nil, nil, nil, nil, nil, nil, nil)
-	view, err := service.ListDrivers()
+	view, err := service.ListDrivers(context.Background())
 	if err != nil || len(view.Devices) != 1 || len(view.Devices[0].Candidates) != 1 || !view.Devices[0].Candidates[0].CanSwitch || view.Devices[0].Candidates[0].SourceModule != "rtw88_8821cu" || view.Devices[0].Candidates[0].SourcePackage != "linux" || view.Devices[0].Candidates[0].Service != "qemu-ga" || !view.Devices[0].Candidates[0].CanEnable {
 		t.Fatalf("view=%#v err=%v", view, err)
 	}
@@ -97,7 +114,7 @@ func TestDriverCatalogReportsPostRestartRollback(t *testing.T) {
 	client := &systemServiceClientStub{driverStatus: "rolled-back"}
 	service := NewSystemService(nil, nil, nil, nil, nil, nil, nil, driverReaderStub{catalog: drivers.Catalog{}}, client, nil, nil, nil, nil, nil, nil)
 
-	view, err := service.ListDrivers()
+	view, err := service.ListDrivers(context.Background())
 
 	if err != nil || len(view.Warnings) != 1 || !strings.Contains(view.Warnings[0], "rolled back") || !strings.Contains(view.Warnings[0], "Restart again") {
 		t.Fatalf("view=%#v err=%v", view, err)
@@ -121,7 +138,7 @@ func TestAccountsIncludePrivilegedStatusAndHistory(t *testing.T) {
 	client := &systemServiceClientStub{}
 	service := NewSystemService(nil, nil, nil, nil, nil, nil, nil, nil, client, nil, nil, nil, nil, nil, accountReaderStub{})
 	service.accountHistoryPath = filepath.Join(t.TempDir(), "accounts.json")
-	view, err := service.ListAccounts()
+	view, err := service.ListAccounts(context.Background())
 	if err != nil || len(view.Users) != 1 || view.Users[0].Password != "Locked" || view.Users[0].Processes != 3 || view.Users[0].Sessions != 1 || view.Users[0].PrimaryGroup != "alice" {
 		t.Fatalf("view=%#v err=%v", view, err)
 	}
@@ -141,7 +158,7 @@ func TestFirewallUsesExplicitBackendAndTypedChange(t *testing.T) {
 	client := &systemServiceClientStub{}
 	inventory := firewallReaderStub{state: firewall.State{Backend: "firewalld", Installed: true, Active: true, Zone: "public", Backends: []string{"ufw", "firewalld"}, Rules: []firewall.Rule{{Kind: "service", Target: "https", Action: "allow", Source: "Any"}}}}
 	service := NewSystemService(nil, nil, nil, nil, nil, nil, inventory, nil, client, nil, nil, nil, nil, nil, nil)
-	view, err := service.GetFirewall("firewalld")
+	view, err := service.GetFirewall(context.Background(), "firewalld")
 	if err != nil || view.Zone != "public" || len(view.Backends) != 2 || !view.Rules[0].Mutable {
 		t.Fatalf("view=%#v err=%v", view, err)
 	}
@@ -277,7 +294,7 @@ func TestGetKernelStatusMapsBootAndDiagnostics(t *testing.T) {
 		BootMode: "UEFI", Bootloader: "GRUB", Boot: kernel.Mount{Target: "/boot", Source: "/dev/vda2", FileSystem: "ext4", Size: 1000, Available: 400, Mounted: true},
 		Images: []kernel.BootImage{{Version: "6.12.10_1", Status: "Running", Size: 42}}, DKMS: []kernel.DKMSModule{{Module: "zfs", Version: "2.2.3", Kernel: "6.12.10_1", Status: "installed"}},
 	}}, nil, nil, nil, nil, nil, nil, nil, &systemServiceClientStub{}, nil, nil, nil, nil, nil, nil)
-	got, err := service.GetKernelStatus()
+	got, err := service.GetKernelStatus(context.Background())
 	if err != nil || got.BootMode != "UEFI" || got.Bootloader != "GRUB" || len(got.Images) != 1 || got.Images[0].Status != "Running" || len(got.DKMS) != 1 {
 		t.Fatalf("status=%#v err=%v", got, err)
 	}

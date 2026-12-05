@@ -425,12 +425,12 @@ func NewSystemService(kernels kernelReader, repos repositoryReader, mirrorCatalo
 	return service
 }
 
-func (s *SystemService) ListAccounts() (AccountsView, error) {
+func (s *SystemService) ListAccounts(ctx context.Context) (AccountsView, error) {
 	users, groups, err := s.accounts.List()
 	if err != nil {
 		return AccountsView{}, err
 	}
-	statuses, err := s.services.AccountStatus(context.Background())
+	statuses, err := s.services.AccountStatus(ctx)
 	if err != nil {
 		return AccountsView{}, err
 	}
@@ -483,11 +483,11 @@ func (s *SystemService) changeAccount(request security.AccountRequest) (Accounts
 		return AccountsView{}, err
 	}
 	s.recordAccountHistory(request)
-	return s.ListAccounts()
+	return s.ListAccounts(context.Background())
 }
 
-func (s *SystemService) GetFirewall(backend string) (FirewallView, error) {
-	state, err := s.firewall.ReadBackend(context.Background(), backend)
+func (s *SystemService) GetFirewall(ctx context.Context, backend string) (FirewallView, error) {
+	state, err := s.firewall.ReadBackend(ctx, backend)
 	if err != nil {
 		return FirewallView{}, err
 	}
@@ -506,7 +506,7 @@ func (s *SystemService) ChangeFirewall(input FirewallChangeInput) (FirewallView,
 	if err := s.services.ChangeFirewall(context.Background(), request); err != nil {
 		return FirewallView{}, err
 	}
-	return s.GetFirewall(input.Backend)
+	return s.GetFirewall(context.Background(), input.Backend)
 }
 
 func firewallSecurityRule(rule FirewallRuleView) security.FirewallRule {
@@ -517,14 +517,14 @@ func firewallSecurityRule(rule FirewallRuleView) security.FirewallRule {
 	return security.FirewallRule{Kind: rule.Kind, Target: rule.Target, Protocol: strings.ToLower(rule.Protocol), Direction: strings.ToLower(rule.Direction), Source: source, Action: strings.ToLower(rule.Action)}
 }
 
-func (s *SystemService) ListDrivers() (DriverCatalogView, error) {
-	catalog, err := s.drivers.List(context.Background())
+func (s *SystemService) ListDrivers(ctx context.Context) (DriverCatalogView, error) {
+	catalog, err := s.drivers.List(ctx)
 	if err != nil {
 		return DriverCatalogView{}, err
 	}
 	view := DriverCatalogView{Devices: make([]DriverDeviceView, len(catalog.Devices)), Modules: make([]DriverModuleView, len(catalog.Modules)), Diagnostics: catalog.Diagnostics, Warnings: catalog.Warnings}
 	if s.services != nil {
-		status, statusErr := s.services.DriverSwitchStatus(context.Background())
+		status, statusErr := s.services.DriverSwitchStatus(ctx)
 		switch {
 		case statusErr != nil:
 			view.Warnings = append(view.Warnings, "Driver switch recovery status unavailable: "+statusErr.Error())
@@ -553,8 +553,8 @@ func (s *SystemService) ListDrivers() (DriverCatalogView, error) {
 	return view, nil
 }
 
-func (s *SystemService) ListFirmware() (FirmwareCatalogView, error) {
-	catalog, err := s.firmware.List(context.Background())
+func (s *SystemService) ListFirmware(ctx context.Context) (FirmwareCatalogView, error) {
+	catalog, err := s.firmware.List(ctx)
 	if err != nil {
 		return FirmwareCatalogView{}, err
 	}
@@ -574,15 +574,15 @@ func (s *SystemService) ChangeFirmware(operation, deviceID, version string) (Fir
 	if err != nil {
 		return FirmwareActionResultView{Diagnostics: result.Diagnostics}, err
 	}
-	catalog, err := s.ListFirmware()
+	catalog, err := s.ListFirmware(context.Background())
 	if err != nil {
 		return FirmwareActionResultView{Diagnostics: result.Diagnostics}, err
 	}
 	return FirmwareActionResultView{Catalog: catalog, Diagnostics: result.Diagnostics}, nil
 }
 
-func (s *SystemService) ListServices() ([]ServiceView, error) {
-	items, err := s.services.ListServices(context.Background())
+func (s *SystemService) ListServices(ctx context.Context) ([]ServiceView, error) {
+	items, err := s.services.ListServices(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list runit services: %w", err)
 	}
@@ -616,11 +616,11 @@ func (s *SystemService) ChangeService(name, operation string, timeoutSeconds int
 	if err := s.services.ChangeService(context.Background(), request); err != nil {
 		return nil, err
 	}
-	return s.ListServices()
+	return s.ListServices(context.Background())
 }
 
-func (s *SystemService) ListUserServices() ([]ServiceView, error) {
-	items, err := s.userServices.List(context.Background())
+func (s *SystemService) ListUserServices(ctx context.Context) ([]ServiceView, error) {
+	items, err := s.userServices.List(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list user services: %w", err)
 	}
@@ -635,7 +635,7 @@ func (s *SystemService) ChangeUserService(name, operation string, timeoutSeconds
 	if err := s.userManager.Change(context.Background(), request); err != nil {
 		return nil, err
 	}
-	return s.ListUserServices()
+	return s.ListUserServices(context.Background())
 }
 
 func (s *SystemService) AddService(scope, name, commandLine, username, group string) ([]ServiceView, error) {
@@ -656,19 +656,19 @@ func (s *SystemService) AddService(scope, name, commandLine, username, group str
 		if err := s.services.ChangeService(context.Background(), request); err != nil {
 			return nil, err
 		}
-		return s.ListServices()
+		return s.ListServices(context.Background())
 	case "user":
 		if err := s.userManager.Change(context.Background(), request); err != nil {
 			return nil, err
 		}
-		return s.ListUserServices()
+		return s.ListUserServices(context.Background())
 	default:
 		return nil, errors.New("services can only be added to system or user scope")
 	}
 }
 
-func (s *SystemService) ListTurnstileServices() ([]ServiceView, error) {
-	items, err := s.turnstileServices.List(context.Background())
+func (s *SystemService) ListTurnstileServices(ctx context.Context) ([]ServiceView, error) {
+	items, err := s.turnstileServices.List(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list turnstile services: %w", err)
 	}
@@ -680,7 +680,7 @@ func (s *SystemService) ChangeTurnstileService(name, operation string, timeoutSe
 	if err := s.turnstileManager.Change(context.Background(), request); err != nil {
 		return nil, err
 	}
-	return s.ListTurnstileServices()
+	return s.ListTurnstileServices(context.Background())
 }
 
 func (s *SystemService) ChangeTurnstileReady(operation string, names []string) ([]string, error) {
@@ -712,7 +712,7 @@ func serviceViews(items []services.Service) []ServiceView {
 	return views
 }
 
-func (s *SystemService) GetSambaServer() (SambaServerView, error) {
+func (s *SystemService) GetSambaServer(ctx context.Context) (SambaServerView, error) {
 	server, err := s.shares.Samba()
 	if err != nil {
 		return SambaServerView{}, err
@@ -722,7 +722,7 @@ func (s *SystemService) GetSambaServer() (SambaServerView, error) {
 		view.Shares[index] = SambaShareView{Name: share.Name, Path: share.Path, Comment: share.Comment, ValidUsers: share.ValidUsers, WriteList: share.WriteList, ReadList: share.ReadList, ForceUser: share.ForceUser, ForceGroup: share.ForceGroup, CreateMask: share.CreateMask, DirectoryMask: share.DirectoryMask, ReadOnly: share.ReadOnly, GuestOK: share.GuestOK, Browseable: share.Browseable, FollowSymlinks: share.FollowSymlinks, WideLinks: share.WideLinks}
 	}
 	if s.services != nil {
-		items, err := s.services.ListServices(context.Background())
+		items, err := s.services.ListServices(ctx)
 		if err != nil {
 			return SambaServerView{}, fmt.Errorf("read Samba runit services: %w", err)
 		}
@@ -793,8 +793,8 @@ func (s *SystemService) ListNFSClient() ([]NFSMountView, error) {
 	return views, nil
 }
 
-func (s *SystemService) ListKernels() ([]KernelView, error) {
-	items, err := s.kernels.List(context.Background())
+func (s *SystemService) ListKernels(ctx context.Context) ([]KernelView, error) {
+	items, err := s.kernels.List(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -805,8 +805,8 @@ func (s *SystemService) ListKernels() ([]KernelView, error) {
 	return views, nil
 }
 
-func (s *SystemService) GetKernelStatus() (KernelStatusView, error) {
-	status, err := s.kernels.Status(context.Background())
+func (s *SystemService) GetKernelStatus(ctx context.Context) (KernelStatusView, error) {
+	status, err := s.kernels.Status(ctx)
 	if err != nil {
 		return KernelStatusView{}, err
 	}
@@ -875,11 +875,11 @@ func (s *SystemService) SetDefaultKernel(packageName string) ([]KernelView, erro
 	if err := s.services.ChangeSystemConfig(context.Background(), request); err != nil {
 		return nil, err
 	}
-	return s.ListKernels()
+	return s.ListKernels(context.Background())
 }
 
-func (s *SystemService) ListRepositories() ([]RepositoryView, error) {
-	items, err := s.repositories.List(context.Background())
+func (s *SystemService) ListRepositories(ctx context.Context) ([]RepositoryView, error) {
+	items, err := s.repositories.List(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -890,12 +890,12 @@ func (s *SystemService) ListRepositories() ([]RepositoryView, error) {
 	return views, nil
 }
 
-func (s *SystemService) ListMirrors() (MirrorCatalogView, error) {
-	catalog, err := s.mirrors.List(context.Background())
+func (s *SystemService) ListMirrors(ctx context.Context) (MirrorCatalogView, error) {
+	catalog, err := s.mirrors.List(ctx)
 	if err != nil {
 		return MirrorCatalogView{}, err
 	}
-	repositories, repositoryErr := s.repositories.List(context.Background())
+	repositories, repositoryErr := s.repositories.List(ctx)
 	if repositoryErr != nil {
 		catalog.Warnings = append(catalog.Warnings, "The currently selected mirror could not be detected.")
 	}
@@ -955,7 +955,7 @@ func (s *SystemService) ChangeRepository(operation, name, value, oldValue string
 	if err := s.services.ChangeSystemConfig(context.Background(), request); err != nil {
 		return nil, err
 	}
-	return s.ListRepositories()
+	return s.ListRepositories(context.Background())
 }
 
 func (s *SystemService) ChangeMirror(value string) (MirrorCatalogView, error) {
@@ -970,7 +970,7 @@ func (s *SystemService) ChangeMirror(value string) (MirrorCatalogView, error) {
 	if err := s.services.ChangeSystemConfig(context.Background(), request); err != nil {
 		return MirrorCatalogView{}, err
 	}
-	return s.ListMirrors()
+	return s.ListMirrors(context.Background())
 }
 
 func (s *SystemService) AddSambaShare(input SambaShareInput) (SambaServerView, error) {
@@ -986,7 +986,7 @@ func (s *SystemService) ChangeSambaShare(input SambaShareInput) (SambaServerView
 	if err := s.services.ChangeSystemConfig(context.Background(), request); err != nil {
 		return SambaServerView{}, err
 	}
-	return s.GetSambaServer()
+	return s.GetSambaServer(context.Background())
 }
 
 func (s *SystemService) ChangeSambaGlobal(input SambaGlobalInput) (SambaServerView, error) {
@@ -1015,7 +1015,7 @@ func (s *SystemService) ChangeSambaGlobal(input SambaGlobalInput) (SambaServerVi
 			}
 		}
 	}
-	return s.GetSambaServer()
+	return s.GetSambaServer(context.Background())
 }
 
 func (s *SystemService) changeSambaFirewall(state firewall.State, allow bool) error {
