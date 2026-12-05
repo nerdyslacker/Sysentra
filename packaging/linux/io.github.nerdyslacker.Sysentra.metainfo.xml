@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.nerdyslacker.sysentra</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>BSD-2-Clause</project_license>
+  <name>Sysentra</name>
+  <summary>Manage a Void Linux system</summary>
+  <description>
+    <p>Sysentra manages XBPS and Flatpak packages, runit services, kernels, firmware, drivers, repositories, firewall rules, file sharing, accounts, and environment variables.</p>
+  </description>
+  <launchable type="desktop-id">io.github.nerdyslacker.Sysentra.desktop</launchable>
+  <provides>
+    <binary>sysentra</binary>
+  </provides>
+  <categories>
+    <category>Settings</category>
+    <category>System</category>
+  </categories>
+  <url type="homepage">https://github.com/nerdyslacker/Sysentra</url>
+  <developer id="io.github.nerdyslacker">
+    <name>nerdyslacker</name>
+  </developer>
+  <releases>
+    <release version="0.1.0" date="2026-12-05" />
+  </releases>
+  <content_rating type="oars-1.1" />
+</component>

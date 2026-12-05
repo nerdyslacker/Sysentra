@@ -1,0 +1,31 @@
+.Dd December 5, 2026
+.Dt SYSENTRA 1
+.Os
+.Sh NAME
+.Nm sysentra
+.Nd system management center for Void Linux
+.Sh SYNOPSIS
+.Nm
+.Op Fl -background
+.Sh DESCRIPTION
+.Nm
+provides graphical management for packages, repositories, runit services,
+kernels, firmware, drivers, firewall rules, file sharing, local accounts,
+and environment variables.
+.Pp
+Privileged changes are reviewed in the application and authorized through
+polkit using the
+.Nm sysentrad
+system service.
+.Sh OPTIONS
+.Bl -tag -width Ds
+.It Fl -background
+Start with the main window hidden and monitor updates from the system tray.
+This mode does not request administrative authorization until a privileged
+action is started.
+.El
+.Sh SEE ALSO
+.Xr flatpak 1 ,
+.Xr xbps-install 1 ,
+.Xr xbps-query 1 ,
+.Xr runit 8
