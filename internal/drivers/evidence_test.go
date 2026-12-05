@@ -325,19 +325,36 @@ func TestNVIDIARecommendationIdentifiesInstalledAlternativeBranch(t *testing.T) 
 
 func TestOffersInstalledNVIDIABranchSwitchToNouveau(t *testing.T) {
 	command := evidenceRunner{
-		"xbps-query -p pkgver nvidia":    {Stdout: []byte("nvidia-590.48.01_1\n")},
-		"xbps-query -R -p pkgver nvidia": {Stdout: []byte("nvidia-590.48.01_1\n")},
+		"xbps-query -p pkgver nvidia":      {Stdout: []byte("nvidia-590.48.01_1\n")},
+		"xbps-query -R -p pkgver nvidia":   {Stdout: []byte("nvidia-590.48.01_1\n")},
+		"xbps-query -p pkgver mesa-dri":    {Stdout: []byte("mesa-dri-26.2.7_1\n")},
+		"xbps-query -R -p pkgver mesa-dri": {Stdout: []byte("mesa-dri-26.2.7_1\n")},
 	}
 	devices := []Device{{Bus: "PCI", ID: "10DE:2684", Category: "Video", Driver: "nvidia"}}
 
 	enrichNVIDIACompatibility(context.Background(), command, devices)
 
-	if len(devices[0].Candidates) != 2 {
+	if len(devices[0].Candidates) != 3 {
 		t.Fatalf("candidates = %#v", devices[0].Candidates)
 	}
-	reverse := devices[0].Candidates[1]
+	reverse := devices[0].Candidates[2]
 	if !reverse.CanSwitch || !reverse.RemoveSource || reverse.Package != "nvidia" || reverse.SourceModule != "nvidia" || reverse.Module != "nouveau" {
 		t.Fatalf("reverse candidate = %#v", reverse)
+	}
+}
+
+func TestNVIDIAReverseSwitchRequiresMesaUserspace(t *testing.T) {
+	command := evidenceRunner{
+		"xbps-query -p pkgver nvidia":      {Stdout: []byte("nvidia-590.48.01_1\n")},
+		"xbps-query -R -p pkgver nvidia":   {Stdout: []byte("nvidia-590.48.01_1\n")},
+		"xbps-query -R -p pkgver mesa-dri": {Stdout: []byte("mesa-dri-26.2.7_1\n")},
+	}
+	devices := []Device{{Bus: "PCI", ID: "10DE:2684", Category: "Video", Driver: "nvidia"}}
+
+	enrichNVIDIACompatibility(context.Background(), command, devices)
+
+	if len(devices[0].Candidates) != 3 || !devices[0].Candidates[1].CanInstall || devices[0].Candidates[2].CanSwitch || devices[0].Candidates[2].Reason == "" {
+		t.Fatalf("candidates = %#v", devices[0].Candidates)
 	}
 }
 

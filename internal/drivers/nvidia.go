@@ -54,13 +54,27 @@ func enrichNVIDIACompatibility(ctx context.Context, command runner.Runner, devic
 			CanUpdate: installed && available && installedVersion != repositoryVersion, CanSwitch: canSwitch, SwitchPending: pending, SourceModule: sourceModule, SourcePackage: sourcePackage,
 		})
 		if driverContains(devices[index].Driver, "nvidia") {
+			mesaVersion, mesaInstalled := packageVersion(ctx, command, false, "mesa-dri")
+			mesaRepositoryVersion, mesaAvailable := packageVersion(ctx, command, true, "mesa-dri")
+			if mesaInstalled || mesaAvailable {
+				devices[index].Candidates = append(devices[index].Candidates, Candidate{
+					Package: "mesa-dri", Version: mesaVersion, NewVersion: mesaRepositoryVersion,
+					Description: "Mesa accelerated graphics required by nouveau",
+					Evidence:    "Void's nouveau userspace requirement; package verified in an enabled XBPS repository",
+					Available:   mesaAvailable, Installed: mesaInstalled, CanInstall: mesaAvailable && !mesaInstalled, CanUpdate: mesaInstalled && mesaAvailable && mesaVersion != mesaRepositoryVersion,
+				})
+			}
 			installedBranch := installedNVIDIAPackage(ctx, command)
 			if installedBranch != "" {
+				reason := ""
+				if !mesaInstalled {
+					reason = "Install mesa-dri before switching to nouveau"
+				}
 				devices[index].Candidates = append(devices[index].Candidates, Candidate{
 					Module: "nouveau", Package: installedBranch,
 					Description: "Void in-tree nouveau driver for this GPU",
 					Evidence:    "Exact PCI ID " + devices[index].ID + " in NVIDIA supported-gpus metadata; installed proprietary branch is currently bound",
-					Available:   true, Installed: true, CanSwitch: supportedNVIDIASwitch(devices[index].Bus, devices[index].ID, "nvidia", "nouveau", installedBranch),
+					Reason:      reason, Available: true, Installed: true, CanSwitch: mesaInstalled && supportedNVIDIASwitch(devices[index].Bus, devices[index].ID, "nvidia", "nouveau", installedBranch),
 					SourceModule: "nvidia", RemoveSource: true,
 				})
 			}

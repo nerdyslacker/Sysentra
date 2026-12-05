@@ -157,6 +157,16 @@ func TestNVIDIABranchSwitchRequiresInstalledSourcePackage(t *testing.T) {
 	}
 }
 
+func TestNVIDIAReverseSwitchRequiresMesaDRI(t *testing.T) {
+	request := security.PackageRequest{DriverBus: "PCI", SourceDriver: "nvidia", TargetDriver: "nouveau", RemoveSource: true}
+	if err := validateDriverSwitchPrerequisites(context.Background(), verificationRunner{result: runner.Result{Stdout: []byte("mesa-dri-26.2.7_1\n")}}, request); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateDriverSwitchPrerequisites(context.Background(), verificationRunner{err: exitError(2)}, request); err == nil {
+		t.Fatal("NVIDIA reverse switch accepted without mesa-dri")
+	}
+}
+
 func TestArmDriverRecoveryCreatesOnlyExactServiceLink(t *testing.T) {
 	root := t.TempDir()
 	definition := filepath.Join(root, "etc", "sv", "sysentra-driver-recovery")

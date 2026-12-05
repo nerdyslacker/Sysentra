@@ -55,6 +55,15 @@ func validateDriverSwitchSourcePackage(ctx context.Context, commandRunner runner
 	return nil
 }
 
+func validateDriverSwitchPrerequisites(ctx context.Context, commandRunner runner.Runner, request security.PackageRequest) error {
+	if request.RemoveSource && request.DriverBus == "PCI" && request.SourceDriver == "nvidia" && request.TargetDriver == "nouveau" {
+		if err := verifyInstalledPackage(ctx, commandRunner, "mesa-dri", ""); err != nil {
+			return fmt.Errorf("switching to nouveau requires mesa-dri: %w", err)
+		}
+	}
+	return nil
+}
+
 func stageDriverSwitch(modprobeDir, dracutDir string, request security.PackageRequest) ([]string, error) {
 	for _, dir := range []string{modprobeDir, dracutDir} {
 		if err := ensureConfigurationDirectory(dir); err != nil {

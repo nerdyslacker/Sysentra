@@ -117,6 +117,9 @@ func (e *XBPSExecutor) commit(ctx context.Context, plan Plan, output func(string
 		if err := validateDriverSwitchSourcePackage(ctx, e.runner, plan.Request); err != nil {
 			return Result{}, err
 		}
+		if err := validateDriverSwitchPrerequisites(ctx, e.runner, plan.Request); err != nil {
+			return Result{}, err
+		}
 	}
 	if plan.Request.Operation == security.Downgrade {
 		return e.commitDowngrade(ctx, plan, output)
@@ -706,6 +709,9 @@ func (p *XBPSPlanner) Plan(ctx context.Context, request security.PackageRequest)
 			return Plan{}, err
 		}
 		if err := validateDriverSwitchSourcePackage(ctx, p.runner, request); err != nil {
+			return Plan{}, err
+		}
+		if err := validateDriverSwitchPrerequisites(ctx, p.runner, request); err != nil {
 			return Plan{}, err
 		}
 	}
