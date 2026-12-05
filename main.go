@@ -102,6 +102,14 @@ func main() {
 	environmentService := appservice.NewEnvironmentService(environment.NewManager(home), transactionClient)
 	systemService := appservice.NewSystemService(kernel.NewInventory(commandRunner), repositories.NewInventory(commandRunner), mirrors.NewClient(), settings.NewMirrorRecoveryStore(), xbpsconfig.NewInventory(), firmware.NewInventory(commandRunner), firewall.NewInventory(commandRunner), drivers.NewInventory(commandRunner), transactionClient, services.NewUserInventory(commandRunner, userServiceRoot, "/proc"), services.NewUserManager(commandRunner, userServiceRoot), services.NewUserInventory(commandRunner, turnstileRoot, "/proc"), services.NewTurnstileManager(commandRunner, turnstileRoot), shares.NewInventory(), accounts.NewInventory())
 	var window *application.WebviewWindow
+	var app *application.App
+	diagnosticsService := appservice.NewDiagnosticsService(commandRunner, func(filename, report string) (string, error) {
+		path, err := app.Dialog.SaveFile().SetFilename(filename).AddFilter("Text files", "*.txt").AttachToWindow(window).PromptForSingleSelection()
+		if err != nil || path == "" {
+			return path, err
+		}
+		return path, os.WriteFile(path, []byte(report), 0o600)
+	})
 	showWindow := func() {
 		if window == nil {
 			return
@@ -113,7 +121,7 @@ func main() {
 			window.EmitEvent("navigation:updates")
 		}
 	}
-	app := application.New(application.Options{
+	app = application.New(application.Options{
 		Name:        "Sysentra",
 		Description: "Software and system management for Void Linux",
 		Icon:        appIcon,
@@ -132,6 +140,7 @@ func main() {
 			application.NewService(autostartService),
 			application.NewService(systemService),
 			application.NewService(environmentService),
+			application.NewService(diagnosticsService),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
