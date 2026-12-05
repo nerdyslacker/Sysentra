@@ -21,6 +21,7 @@
   import { matchesDriverCategory } from './lib/driver-filter.js';
   import { updatePackageAfterTransaction } from './lib/package-list.js';
   import { isTransactionMinimizable, minimizedStatusFor } from './lib/transaction-minimize.js';
+  import { cancelRequests } from './lib/request-cancellation.js';
 
   const navigation = ['Discover', 'Installed', 'Updates', 'Repositories', 'XBPS Config', 'Mirrors', 'Services', 'Users & Groups', 'Environment', 'Firewall', 'Samba Server', 'NFS Client', 'Kernels', 'Firmware', 'Drivers'];
   const driverCategories = ['All', 'Active', 'Video', 'Wi-Fi', 'Ethernet', 'Bluetooth', 'Audio', 'Webcam', 'Touchscreen', 'Printers', 'Scanners', 'Other'];
@@ -115,6 +116,8 @@
   let systemLoading = false;
   let systemError = '';
   let systemRequestID = 0;
+  type CancellableRequest = { cancel: () => unknown };
+  let activeSystemRequests: CancellableRequest[] = [];
   let selectedService: ServiceView | null = null;
   let serviceDetails: ServiceDetailsView | null = null;
   let serviceDetailsLoading = false;
@@ -304,6 +307,7 @@
     return () => {
       void activeRequest?.cancel();
       void activeDetailsRequest?.cancel();
+      cancelSystemRequests();
       clearTimeout(searchTimer);
       systemColorMode.removeEventListener('change', followSystemMode);
       window.removeEventListener('pointerdown', usePointerFocus, true);
@@ -318,11 +322,15 @@
     searchInput = '';
     globalQuery = '';
     closePackageDetails();
+    cancelSystemRequests();
     activeView = view;
     if (view === 'Discover' || view === 'Installed' || view === 'Updates') {
       systemRequestID += 1;
       if (!showCachedPackages(view)) loadPackages(view);
     } else if (view === 'Services' || view === 'Users & Groups' || view === 'Environment' || view === 'Firewall' || view === 'Samba Server' || view === 'NFS Client' || view === 'Kernels' || view === 'Repositories' || view === 'XBPS Config' || view === 'Mirrors' || view === 'Firmware' || view === 'Drivers') {
+      void activeRequest?.cancel();
+      activeRequest = null;
+      packagesLoading = false;
       loadSystemView(view);
     } else {
       systemRequestID += 1;
@@ -336,7 +344,18 @@
     }
   }
 
+  function cancelSystemRequests() {
+    cancelRequests(activeSystemRequests);
+    activeSystemRequests = [];
+  }
+
+  function trackSystemRequest<T extends CancellableRequest>(request: T): T {
+    activeSystemRequests.push(request);
+    return request;
+  }
+
   async function loadSystemView(view = activeView) {
+    cancelSystemRequests();
     if (view === 'Firewall' && firewallSelectedBackend && firewallCache[firewallSelectedBackend]) {
       systemRequestID += 1;
       systemLoading = false;
@@ -350,29 +369,29 @@
     selectedService = null;
     try {
       if (view === 'Services') {
-        const result = await (serviceScope === 'system' ? ListServices() : serviceScope === 'user' ? ListUserServices() : ListTurnstileServices());
+        const result = await trackSystemRequest(serviceScope === 'system' ? ListServices() : serviceScope === 'user' ? ListUserServices() : ListTurnstileServices());
         if (requestID === systemRequestID) services = result;
       }
       if (view === 'Kernels') {
-        const [result, status] = await Promise.all([ListKernels(), GetKernelStatus()]);
+        const [result, status] = await Promise.all([trackSystemRequest(ListKernels()), trackSystemRequest(GetKernelStatus())]);
         if (requestID === systemRequestID) {
           kernels = result;
           kernelStatus = status;
         }
       }
       if (view === 'Repositories') {
-        const [result, remotes] = await Promise.all([ListRepositories(), flatpakSourceEnabled ? ListFlatpakRemotes().catch(() => []) : Promise.resolve([])]);
+        const [result, remotes] = await Promise.all([trackSystemRequest(ListRepositories()), flatpakSourceEnabled ? trackSystemRequest(ListFlatpakRemotes()).catch(() => []) : Promise.resolve([])]);
         if (requestID === systemRequestID) {
           repositories = result;
           flatpakRemotes = remotes;
         }
       }
       if (view === 'XBPS Config') {
-        const result = await ListXBPSConfigRules();
+        const result = await trackSystemRequest(ListXBPSConfigRules());
         if (requestID === systemRequestID) xbpsConfigRules = result;
       }
       if (view === 'Mirrors') {
-        const [result, recovery] = await Promise.all([ListMirrors(), GetMirrorRecovery()]);
+        const [result, recovery] = await Promise.all([trackSystemRequest(ListMirrors()), trackSystemRequest(GetMirrorRecovery())]);
         if (requestID === systemRequestID) {
           mirrors = result.mirrors ?? [];
           mirrorWarnings = result.warnings ?? [];
@@ -381,7 +400,7 @@
         }
       }
       if (view === 'Firmware') {
-        const result = await ListFirmware();
+        const result = await trackSystemRequest(ListFirmware());
         if (requestID === systemRequestID) {
           firmwareAvailable = result.available;
           firmwareDevices = result.devices;
@@ -389,11 +408,11 @@
         }
       }
       if (view === 'Firewall') {
-        const result = await GetFirewall(firewallSelectedBackend);
+        const result = await trackSystemRequest(GetFirewall(firewallSelectedBackend));
         if (requestID === systemRequestID) storeFirewall(result);
       }
       if (view === 'Drivers') {
-        const result = await ListDrivers();
+        const result = await trackSystemRequest(ListDrivers());
         if (requestID === systemRequestID) {
           driverDevices = result.devices;
           driverDiagnostics = result.diagnostics;
@@ -401,25 +420,28 @@
         }
       }
       if (view === 'Samba Server') {
-        const result = await GetSambaServer();
+        const result = await trackSystemRequest(GetSambaServer());
         if (requestID === systemRequestID) sambaServer = result;
       }
       if (view === 'NFS Client') {
-        const result = await ListNFSClient();
+        const result = await trackSystemRequest(ListNFSClient());
         if (requestID === systemRequestID) nfsMounts = result;
       }
       if (view === 'Users & Groups') {
-        const result = await ListAccounts();
+        const result = await trackSystemRequest(ListAccounts());
         if (requestID === systemRequestID) { users = result.users; groups = result.groups; }
       }
       if (view === 'Environment') {
-        const result = await ListEnvironmentVariables();
+        const result = await trackSystemRequest(ListEnvironmentVariables());
         if (requestID === systemRequestID) environmentVariables = result;
       }
     } catch (error) {
       if (requestID === systemRequestID) systemError = error instanceof Error ? error.message : String(error);
     } finally {
-      if (requestID === systemRequestID) systemLoading = false;
+      if (requestID === systemRequestID) {
+        activeSystemRequests = [];
+        systemLoading = false;
+      }
     }
   }
 

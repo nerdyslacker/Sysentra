@@ -123,19 +123,19 @@ func (s *PackageService) SetAdditionalSourceEnabled(id string, enabled bool) ([]
 	return s.ListAdditionalSources(), nil
 }
 
-func (s *PackageService) ListInstalled() (PackageCatalog, error) {
-	return s.catalog("installed")
+func (s *PackageService) ListInstalled(ctx context.Context) (PackageCatalog, error) {
+	return s.catalog(ctx, "installed")
 }
 
-func (s *PackageService) Discover() (PackageCatalog, error) {
-	return s.catalog("available")
+func (s *PackageService) Discover(ctx context.Context) (PackageCatalog, error) {
+	return s.catalog(ctx, "available")
 }
 
-func (s *PackageService) ListUpdates() (PackageCatalog, error) {
-	return s.catalog("updates")
+func (s *PackageService) ListUpdates(ctx context.Context) (PackageCatalog, error) {
+	return s.catalog(ctx, "updates")
 }
 
-func (s *PackageService) FindOwningPackage(query string) (FileOwnerResult, error) {
+func (s *PackageService) FindOwningPackage(ctx context.Context, query string) (FileOwnerResult, error) {
 	query = strings.TrimSpace(query)
 	if query == "" || len(query) > 4096 {
 		return FileOwnerResult{}, fmt.Errorf("file path or pattern must contain 1 to 4096 characters")
@@ -144,14 +144,14 @@ func (s *PackageService) FindOwningPackage(query string) (FileOwnerResult, error
 	if !ok {
 		return FileOwnerResult{}, fmt.Errorf("the primary package backend does not support file ownership queries")
 	}
-	matches, err := owner.FindOwners(context.Background(), query)
+	matches, err := owner.FindOwners(ctx, query)
 	if err != nil {
 		return FileOwnerResult{}, err
 	}
 	return FileOwnerResult{Matches: matches}, nil
 }
 
-func (s *PackageService) GetPackageDetails(backendID, id string) (PackageDetailsView, error) {
+func (s *PackageService) GetPackageDetails(ctx context.Context, backendID, id string) (PackageDetailsView, error) {
 	if backendID == "" || id == "" {
 		return PackageDetailsView{}, fmt.Errorf("package backend and ID are required")
 	}
@@ -164,7 +164,7 @@ func (s *PackageService) GetPackageDetails(backendID, id string) (PackageDetails
 		if !ok {
 			return PackageDetailsView{}, fmt.Errorf("%s does not provide package details", backendID)
 		}
-		details, err := detailReader.Get(context.Background(), core.PackageRef{BackendID: backendID, ID: id})
+		details, err := detailReader.Get(ctx, core.PackageRef{BackendID: backendID, ID: id})
 		if err != nil {
 			return PackageDetailsView{}, err
 		}
@@ -188,8 +188,8 @@ func stringsOrEmpty(values []string) []string {
 	return values
 }
 
-func (s *PackageService) catalog(kind string) (PackageCatalog, error) {
-	packages, err := loadPackages(context.Background(), s.primary, kind)
+func (s *PackageService) catalog(ctx context.Context, kind string) (PackageCatalog, error) {
+	packages, err := loadPackages(ctx, s.primary, kind)
 	if err != nil {
 		return PackageCatalog{}, err
 	}
@@ -201,7 +201,7 @@ func (s *PackageService) catalog(kind string) (PackageCatalog, error) {
 		if !enabled {
 			continue
 		}
-		packages, err := loadPackages(context.Background(), backend, kind)
+		packages, err := loadPackages(ctx, backend, kind)
 		if err != nil {
 			if kind != "updates" {
 				catalog.Warnings = append(catalog.Warnings, fmt.Sprintf("%s is unavailable", backend.ID()))

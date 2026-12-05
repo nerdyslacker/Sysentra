@@ -30,7 +30,7 @@ func TestUpdateMonitorChecksAllEnabledSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := service.CheckForUpdates()
+	result, err := service.CheckForUpdates(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

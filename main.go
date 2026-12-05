@@ -189,7 +189,7 @@ func main() {
 	trayStatus = trayMenu.Add("Updates not checked").SetEnabled(false)
 	trayMenu.Add("Check for updates").OnClick(func(*application.Context) {
 		go func() {
-			if _, err := updateMonitor.CheckForUpdates(); err != nil {
+			if _, err := updateMonitor.CheckForUpdates(monitorContext); err != nil {
 				log.Printf("check for updates: %v", err)
 			}
 		}()

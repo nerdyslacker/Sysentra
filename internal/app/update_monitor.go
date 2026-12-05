@@ -68,8 +68,8 @@ func (s *UpdateMonitorService) SetUpdatePreferences(scheduled, notifications boo
 	return updatePreferencesView(prefs), nil
 }
 
-func (s *UpdateMonitorService) CheckForUpdates() (UpdateCheckResultView, error) {
-	return s.check(false)
+func (s *UpdateMonitorService) CheckForUpdates(ctx context.Context) (UpdateCheckResultView, error) {
+	return s.check(ctx, false)
 }
 
 func (s *UpdateMonitorService) PublishUpdateCount(count int) error {
@@ -102,16 +102,16 @@ func (s *UpdateMonitorService) start(ctx context.Context) {
 			case <-s.reset:
 				timer.Stop()
 			case <-timer.C:
-				_, _ = s.check(true)
+				_, _ = s.check(ctx, true)
 			}
 		}
 	}()
 }
 
-func (s *UpdateMonitorService) check(scheduled bool) (UpdateCheckResultView, error) {
+func (s *UpdateMonitorService) check(ctx context.Context, scheduled bool) (UpdateCheckResultView, error) {
 	s.checkMu.Lock()
 	defer s.checkMu.Unlock()
-	catalog, err := s.packages.ListUpdates()
+	catalog, err := s.packages.ListUpdates(ctx)
 	if err != nil {
 		return UpdateCheckResultView{}, err
 	}

@@ -65,7 +65,7 @@ test('keeps package search input responsive and exposes gated detail actions', (
   assert.match(app, /'reconfigure-all'/);
   assert.match(app, /Sync database<\/button>\{#if activeView !== 'Discover'\}<button[^>]*on:click=\{openTransactionHistory\}>History/);
   assert.match(app, /\{#if flatpakSourceEnabled\}<section[^>]*aria-labelledby="flatpak-remotes-heading"/);
-  assert.match(app, /flatpakSourceEnabled \? ListFlatpakRemotes\(\)\.catch\(\(\) => \[\]\) : Promise\.resolve\(\[\]\)/);
+  assert.match(app, /flatpakSourceEnabled \? trackSystemRequest\(ListFlatpakRemotes\(\)\)\.catch\(\(\) => \[\]\) : Promise\.resolve\(\[\]\)/);
   assert.match(app, /\{#if tool\[0\] !== 'Clean unused Flatpaks' \|\| flatpakSourceEnabled\}/);
   assert.match(app, /const result = await ReconfigureKernel\(item\.package\)/);
   assert.match(app, /kernelReconfigureLogs = result\.diagnostics/);

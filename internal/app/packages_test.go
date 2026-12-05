@@ -25,6 +25,12 @@ func (packageOwnerStub) FindOwners(context.Context, string) ([]string, error) {
 
 type packageDetailsStub struct{ packageReaderStub }
 
+type cancelledPackageReaderStub struct{ packageReaderStub }
+
+func (cancelledPackageReaderStub) ListAvailable(ctx context.Context) ([]core.Package, error) {
+	return nil, ctx.Err()
+}
+
 func (packageDetailsStub) Get(context.Context, core.PackageRef) (core.PackageDetails, error) {
 	return core.PackageDetails{
 		Package:      core.Package{Name: "bash", Version: "5.3_2", Origin: "current", Installed: true},
@@ -59,7 +65,7 @@ func TestPackageServiceListsInstalledPackages(t *testing.T) {
 		{Ref: core.PackageRef{BackendID: "xbps", ID: "bash"}, Name: "bash", Description: "GNU Bourne Again Shell", Version: "5.3_2", Origin: "current", Installed: true},
 	}})
 
-	catalog, err := service.ListInstalled()
+	catalog, err := service.ListInstalled(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,11 +75,21 @@ func TestPackageServiceListsInstalledPackages(t *testing.T) {
 	}
 }
 
+func TestPackageServicePropagatesCancelledRequestContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := NewPackageService(cancelledPackageReaderStub{}).Discover(ctx)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Discover error = %v, want context cancellation", err)
+	}
+}
+
 func TestPackageServicePreservesBackendError(t *testing.T) {
 	want := errors.New("inventory unavailable")
 	service := NewPackageService(packageReaderStub{err: want})
 
-	_, err := service.ListInstalled()
+	_, err := service.ListInstalled(context.Background())
 	if !errors.Is(err, want) {
 		t.Fatalf("error = %v, want %v", err, want)
 	}
@@ -84,7 +100,7 @@ func TestPackageServiceDiscoversAvailablePackages(t *testing.T) {
 		{Ref: core.PackageRef{BackendID: "xbps", ID: "ripgrep"}, Name: "ripgrep", Version: "15.1.0_1"},
 	}})
 
-	catalog, err := service.Discover()
+	catalog, err := service.Discover(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +117,7 @@ func TestPackageServiceListsUpdates(t *testing.T) {
 		{Ref: core.PackageRef{BackendID: "xbps", ID: "bash"}, Name: "bash", NewVersion: "5.4_1", Installed: true},
 	}})
 
-	catalog, err := service.ListUpdates()
+	catalog, err := service.ListUpdates(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +132,7 @@ func TestPackageServiceIncludesOptionalFlatpakVersions(t *testing.T) {
 		packageReaderStub{id: "flatpak", packages: []core.Package{{Ref: core.PackageRef{BackendID: "flatpak", ID: "org.example.App"}, Name: "Example", Version: "2.4", Scope: "user", Installed: true}}},
 	)
 
-	catalog, err := service.ListInstalled()
+	catalog, err := service.ListInstalled(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +144,7 @@ func TestPackageServiceIncludesOptionalFlatpakVersions(t *testing.T) {
 func TestPackageServiceReportsOptionalBackendFailure(t *testing.T) {
 	service := NewPackageService(packageReaderStub{}, packageReaderStub{id: "flatpak", err: errors.New("offline")})
 
-	catalog, err := service.Discover()
+	catalog, err := service.Discover(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +156,7 @@ func TestPackageServiceReportsOptionalBackendFailure(t *testing.T) {
 func TestPackageServiceDoesNotCallEmptyOptionalUpdatesUnavailable(t *testing.T) {
 	service := NewPackageService(packageReaderStub{}, packageReaderStub{id: "flatpak", err: errors.New("no updates")})
 
-	catalog, err := service.ListUpdates()
+	catalog, err := service.ListUpdates(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +170,7 @@ func TestPackageServiceDoesNotQueryDisabledOptionalSource(t *testing.T) {
 	if _, err := service.SetAdditionalSourceEnabled("flatpak", false); err != nil {
 		t.Fatal(err)
 	}
-	catalog, err := service.Discover()
+	catalog, err := service.Discover(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +188,7 @@ func TestPackageServiceRejectsUnknownAdditionalSource(t *testing.T) {
 
 func TestPackageServiceFindsOwningPackage(t *testing.T) {
 	service := NewPackageService(packageOwnerStub{})
-	result, err := service.FindOwningPackage(" /usr/bin/bash ")
+	result, err := service.FindOwningPackage(context.Background(), " /usr/bin/bash ")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,14 +199,14 @@ func TestPackageServiceFindsOwningPackage(t *testing.T) {
 
 func TestPackageServiceRejectsEmptyOwnerQuery(t *testing.T) {
 	service := NewPackageService(packageOwnerStub{})
-	if _, err := service.FindOwningPackage("  "); err == nil {
+	if _, err := service.FindOwningPackage(context.Background(), "  "); err == nil {
 		t.Fatal("expected empty query error")
 	}
 }
 
 func TestPackageServiceReturnsPackageDetails(t *testing.T) {
 	service := NewPackageService(packageDetailsStub{})
-	details, err := service.GetPackageDetails("xbps", "bash")
+	details, err := service.GetPackageDetails(context.Background(), "xbps", "bash")
 	if err != nil {
 		t.Fatal(err)
 	}
