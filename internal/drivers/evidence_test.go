@@ -39,6 +39,21 @@ func TestRecommendationsRequireExactIDAndEnabledVoidPackage(t *testing.T) {
 	}
 }
 
+func TestDuplicateHardwareAliasesPreferBoundModule(t *testing.T) {
+	rules, err := parseRules("USB\t13B1:0043\trtw88_8822bu\tlinux-firmware-network\tRealtek RTL8822BU USB Wi-Fi\nUSB\t13B1:0043\trtw88_8822cu\tlinux-firmware-network\tRealtek RTL8822CU USB Wi-Fi\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := evidenceRunner{"xbps-query -R -p pkgver linux-firmware-network": {Stdout: []byte("linux-firmware-network-20260810_1\n")}}
+	devices := []Device{{Bus: "USB", ID: "13B1:0043", Driver: "rtw88_8822cu", Category: "Wi-Fi"}}
+
+	enrichRecommendations(context.Background(), command, rules, devices)
+
+	if len(devices[0].Candidates) != 1 || devices[0].Candidates[0].Module != "rtw88_8822cu" || devices[0].Candidates[0].Reason != "" {
+		t.Fatalf("candidates = %#v", devices[0].Candidates)
+	}
+}
+
 func TestDefaultRulesRecommendSDIOEthernetAndBluetoothFirmware(t *testing.T) {
 	rules, err := parseRules(defaultRules)
 	if err != nil {

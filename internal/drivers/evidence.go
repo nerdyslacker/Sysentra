@@ -101,12 +101,24 @@ func enrichRecommendationsAt(ctx context.Context, command runner.Runner, rules [
 					if devices[index].Driver != "" && !driverContains(devices[index].Driver, rule.module) {
 						reason = "Another kernel driver is active; automatic switching is not supported"
 					}
-					devices[index].Candidates = append(devices[index].Candidates, Candidate{
+					candidate := Candidate{
 						Module: rule.module, Package: rule.packageName, Version: installedVersion, NewVersion: repositoryVersion, Description: rule.description,
 						Evidence: fmt.Sprintf("Exact %s ID %s; package found in an enabled XBPS repository", rule.bus, rule.id), Reason: reason,
 						Available: available, Installed: installed, Active: active,
 						CanInstall: available && !installed && reason == "", CanUpdate: installed && available && installedVersion != repositoryVersion, CanRemove: installed && !active && !strings.HasPrefix(rule.packageName, "linux-firmware-"),
-					})
+					}
+					duplicate := -1
+					for candidateIndex := range devices[index].Candidates {
+						if devices[index].Candidates[candidateIndex].Package == candidate.Package {
+							duplicate = candidateIndex
+							break
+						}
+					}
+					if duplicate == -1 {
+						devices[index].Candidates = append(devices[index].Candidates, candidate)
+					} else if candidate.Active || (devices[index].Candidates[duplicate].Reason != "" && candidate.Reason == "") {
+						devices[index].Candidates[duplicate] = candidate
+					}
 				}
 			}
 			alternative, ok := dkmsAlternatives[rule.module]
