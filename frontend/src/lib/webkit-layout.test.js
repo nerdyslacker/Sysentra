@@ -74,6 +74,8 @@ test('keeps package search input responsive and exposes gated detail actions', (
   assert.match(app, /\{:else if item\.installed && !item\.meta\}<span class="inline-flex/);
   assert.match(app, /title="Re-run post-install hooks and regenerate initramfs"/);
   assert.match(app, /GetKernelStatus\(\)/);
+  assert.match(app, /if \(view !== 'Kernels' \|\| !kernelsLoaded\) loadSystemView\(view\)/);
+  assert.match(app, /kernelsLoaded = true/);
   assert.match(app, />Turnstile<\/button>/);
   assert.match(app, /InitializeUserServices\(\)/);
   assert.match(app, /services = await AddService\(serviceScope, serviceName\.trim\(\), serviceCommand\.trim\(\), serviceUser\.trim\(\), serviceGroup\.trim\(\)\)/);

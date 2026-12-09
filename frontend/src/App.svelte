@@ -40,6 +40,7 @@
   let services: ServiceView[] = [];
   let kernels: KernelView[] = [];
   let kernelStatus: KernelStatusView | null = null;
+  let kernelsLoaded = false;
   let kernelTab: 'packages' | 'images' | 'dkms' = 'packages';
   let repositories: RepositoryView[] = [];
   let flatpakRemotes: FlatpakRemoteView[] = [];
@@ -331,7 +332,12 @@
       void activeRequest?.cancel();
       activeRequest = null;
       packagesLoading = false;
-      loadSystemView(view);
+      if (view !== 'Kernels' || !kernelsLoaded) loadSystemView(view);
+      else {
+        systemRequestID += 1;
+        systemLoading = false;
+        systemError = '';
+      }
     } else {
       systemRequestID += 1;
       void activeRequest?.cancel();
@@ -377,6 +383,7 @@
         if (requestID === systemRequestID) {
           kernels = result;
           kernelStatus = status;
+          kernelsLoaded = true;
         }
       }
       if (view === 'Repositories') {
