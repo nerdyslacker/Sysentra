@@ -58,6 +58,7 @@ func main() {
 	var tray *application.SystemTray
 	var trayMenu *application.Menu
 	var trayStatus *application.MenuItem
+	var window *application.WebviewWindow
 	var availableUpdates atomic.Int64
 	updateMonitor, err := appservice.NewUpdateMonitorService(monitorContext, packageService, settings.NewUpdateChecksStore(), func(result appservice.UpdateCheckResultView, notify bool) {
 		availableUpdates.Store(int64(result.Total))
@@ -77,6 +78,9 @@ func main() {
 		if notify {
 			if err := desktopnotify.Send("Software updates available", label); err != nil {
 				log.Printf("update notification: %v", err)
+			}
+			if window != nil {
+				window.EmitEvent("updates:available")
 			}
 		}
 	})
@@ -101,7 +105,6 @@ func main() {
 	turnstileRoot := filepath.Join(home, ".config", "service")
 	environmentService := appservice.NewEnvironmentService(environment.NewManager(home), transactionClient)
 	systemService := appservice.NewSystemService(kernel.NewInventory(commandRunner), repositories.NewInventory(commandRunner), mirrors.NewClient(), settings.NewMirrorRecoveryStore(), xbpsconfig.NewInventory(), firmware.NewInventory(commandRunner), firewall.NewInventory(commandRunner), drivers.NewInventory(commandRunner), transactionClient, services.NewUserInventory(commandRunner, userServiceRoot, "/proc"), services.NewUserManager(commandRunner, userServiceRoot), services.NewUserInventory(commandRunner, turnstileRoot, "/proc"), services.NewTurnstileManager(commandRunner, turnstileRoot), shares.NewInventory(), accounts.NewInventory())
-	var window *application.WebviewWindow
 	var app *application.App
 	diagnosticsService := appservice.NewDiagnosticsService(commandRunner, func(filename, report string) (string, error) {
 		path, err := app.Dialog.SaveFile().SetFilename(filename).AddFilter("Text files", "*.txt").AttachToWindow(window).PromptForSingleSelection()

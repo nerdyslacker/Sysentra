@@ -35,6 +35,8 @@ test('keeps package search input responsive and exposes gated detail actions', (
   assert.match(app, /setTimeout\(\(\) => globalQuery = value, 120\)/);
   assert.match(app, /function selectView\(view: string\) \{\s*clearTimeout\(searchTimer\);\s*searchInput = '';\s*globalQuery = '';/);
   assert.match(app, /Events\.On\('navigation:updates', \(\) => selectView\('Updates'\)\)/);
+  assert.match(app, /Events\.On\('updates:available', refreshUpdateCount\)/);
+  assert.match(app, /if \(activeView === 'Updates'\) \{\s*packages = result\.packages;/);
   assert.match(app, /stopTrayNavigation\(\)/);
   assert.match(app, /finally \{\s*loadPackages\(\);\s*refreshUpdateCount\(\);\s*\}/);
   assert.doesNotMatch(app, /loadPackages\(\)\.then\(\(\) => refreshUpdateCount\(\)\)/);

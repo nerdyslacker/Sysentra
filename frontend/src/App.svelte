@@ -302,6 +302,7 @@
       }
     });
     const stopTrayNavigation = Events.On('navigation:updates', () => selectView('Updates'));
+    const stopUpdateRefresh = Events.On('updates:available', refreshUpdateCount);
     restoreAdditionalSources();
     loadSystemFonts();
     GetSystemInfo().then((info) => systemName = info.name).catch(() => {});
@@ -315,6 +316,7 @@
       window.removeEventListener('keydown', useKeyboardFocus, true);
       stopTransactionLogs();
       stopTrayNavigation();
+      stopUpdateRefresh();
     };
   });
 
@@ -509,6 +511,11 @@
     ListUpdates().then((result) => {
       updateCount = result.packages.length;
       packageCache.Updates = { packages: result.packages, warnings: result.warnings };
+      if (activeView === 'Updates') {
+        packages = result.packages;
+        catalogWarnings = result.warnings;
+        packageResultCount = result.packages.length;
+      }
       void PublishUpdateCount(result.packages.length).catch(() => {});
     }).catch(() => {});
   }
