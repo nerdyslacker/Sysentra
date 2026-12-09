@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import type { PackageView } from '../../bindings/sysentra/internal/app/models';
 
-  import { createPackageSearchIndex, filterPackages, filterPackageSource, filterPackageState, visibleRange } from '../lib/package-list.js';
+  import { createPackageSearchIndex, filterPackages, filterPackageSource, filterPackageState, formatPackageVersion, visibleRange } from '../lib/package-list.js';
   import PackageStatusBadges from './PackageStatusBadges.svelte';
 
   const rowHeight = 44;
@@ -168,7 +168,7 @@
                 </span>
                 <span class="truncate px-3 py-2 font-medium" role="cell">{pkg.name}</span>
                 <span class="truncate px-3 py-3 text-surface-600-400" role="cell" title={pkg.description}>{pkg.description || '—'}</span>
-                <span class="truncate px-3 py-3 font-mono text-xs" role="cell">{pkg.newVersion ? `${pkg.version || '—'} → ${pkg.newVersion}` : pkg.version}</span>
+                <span class="truncate px-3 py-3 font-mono text-xs" role="cell">{formatPackageVersion(pkg)}</span>
                 <span class="package-source truncate px-3 py-3 text-surface-600-400" role="cell">{pkg.repository || '—'}</span>
                 <span class="package-status flex min-w-0 items-center gap-1 overflow-hidden px-3 py-2" role="cell">
                   <PackageStatusBadges {pkg} />

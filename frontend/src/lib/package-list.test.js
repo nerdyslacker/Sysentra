@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createMockPackages, createPackageSearchIndex, filterPackages, filterPackageSource, filterPackageState, updatePackageAfterTransaction, visibleRange } from './package-list.js';
+import { createMockPackages, createPackageSearchIndex, filterPackages, filterPackageSource, filterPackageState, formatPackageVersion, updatePackageAfterTransaction, visibleRange } from './package-list.js';
 
 test('creates the requested number of deterministic mock packages', () => {
   const packages = createMockPackages(50_000);
@@ -59,6 +59,11 @@ test('filters packages by exact source while retaining the all-sources option', 
 
   assert.equal(filterPackageSource(packages, 'nonfree').length, 2);
   assert.equal(filterPackageSource(packages, '').length, 16);
+});
+
+test('shows Flatpak updates from the installed version to the new version', () => {
+  assert.equal(formatPackageVersion({ backendId: 'flatpak', version: '2.5', newVersion: '2.4' }), '2.4 → 2.5');
+  assert.equal(formatPackageVersion({ backendId: 'xbps', version: '2.4_1', newVersion: '2.5_1' }), '2.4_1 → 2.5_1');
 });
 
 test('filters native XBPS states and current transaction marks independently', () => {

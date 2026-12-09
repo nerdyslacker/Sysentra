@@ -39,6 +39,14 @@ export function filterPackageSource(packages, source) {
   return source ? packages.filter((pkg) => pkg.repository === source) : packages;
 }
 
+/** @param {{ backendId?: string, version: string, newVersion?: string }} pkg */
+export function formatPackageVersion(pkg) {
+  if (!pkg.newVersion) return pkg.version;
+  return pkg.backendId === 'flatpak'
+    ? `${pkg.newVersion || '—'} → ${pkg.version}`
+    : `${pkg.version || '—'} → ${pkg.newVersion}`;
+}
+
 /** @template {Package & { held?: boolean, orphaned?: boolean, repoLocked?: boolean }} T @param {T[]} packages @param {'all'|'held'|'marked'|'orphaned'|'repoLocked'} state @param {Set<string>} selected @returns {T[]} */
 export function filterPackageState(packages, state, selected) {
   if (state === 'all') return packages;
