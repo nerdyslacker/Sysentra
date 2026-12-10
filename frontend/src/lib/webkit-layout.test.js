@@ -244,6 +244,7 @@ test('themes dialogs and shows an explicit selected appearance mode', () => {
   assert.match(app, />Run in background at login</);
   assert.match(app, /location\.search.*background/);
   assert.match(app, /PublishUpdateCount\(result\.packages\.length\)/);
+  assert.match(app, /title=\{packageVersions\(pkg\)\.current\}[\s\S]*title=\{packageVersions\(pkg\)\.next\}/);
   assert.match(app, />Update checks</);
   assert.match(app, />Desktop notifications</);
   assert.match(app, />Check interval</);

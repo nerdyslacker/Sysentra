@@ -40,11 +40,15 @@ export function filterPackageSource(packages, source) {
 }
 
 /** @param {{ backendId?: string, version: string, newVersion?: string }} pkg */
+export function packageVersions(pkg) {
+  if (!pkg.newVersion || pkg.backendId !== 'flatpak') return { current: pkg.version, next: pkg.newVersion || '' };
+  return { current: pkg.newVersion, next: pkg.version };
+}
+
+/** @param {{ backendId?: string, version: string, newVersion?: string }} pkg */
 export function formatPackageVersion(pkg) {
-  if (!pkg.newVersion) return pkg.version;
-  return pkg.backendId === 'flatpak'
-    ? `${pkg.newVersion || '—'} → ${pkg.version}`
-    : `${pkg.version || '—'} → ${pkg.newVersion}`;
+  const versions = packageVersions(pkg);
+  return versions.next ? `${versions.current || '—'} → ${versions.next}` : versions.current;
 }
 
 /** @template {Package & { held?: boolean, orphaned?: boolean, repoLocked?: boolean }} T @param {T[]} packages @param {'all'|'held'|'marked'|'orphaned'|'repoLocked'} state @param {Set<string>} selected @returns {T[]} */

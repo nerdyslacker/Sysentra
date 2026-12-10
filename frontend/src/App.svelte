@@ -19,7 +19,7 @@
   import NavigationIcon from './components/NavigationIcon.svelte';
   import ServiceDetailsSidebar from './components/ServiceDetailsSidebar.svelte';
   import { matchesDriverCategory } from './lib/driver-filter.js';
-  import { updatePackageAfterTransaction } from './lib/package-list.js';
+  import { packageVersions, updatePackageAfterTransaction } from './lib/package-list.js';
   import { isTransactionMinimizable, minimizedStatusFor } from './lib/transaction-minimize.js';
   import { cancelRequests } from './lib/request-cancellation.js';
 
@@ -2001,7 +2001,7 @@
               {#each upgradeSources as source}
                 <div class="overflow-hidden rounded-base border border-surface-300-700 bg-surface-50-900 text-xs">
                   <div class="flex items-center gap-2 border-b border-surface-300-700 px-3 py-2"><input type="checkbox" checked={source.selected} disabled={transactionLoading} aria-label={`Include ${source.name} updates`} on:change={() => toggleUpgradeSource(source.id)} /><strong>{source.name}</strong><span class="ml-auto text-surface-500">{source.packages.length} updates</span></div>
-                  <div class="max-h-52 overflow-auto"><table class="w-full table-fixed text-left"><thead class="sticky top-0 bg-surface-200-800"><tr><th class="px-3 py-2">Name</th><th class="w-[24%] px-2 py-2">Current version</th><th class="w-[24%] px-3 py-2">New version</th></tr></thead><tbody>{#each source.packages as pkg}<tr class="border-t border-surface-200-800"><td class="truncate px-3 py-1.5 font-medium" title={pkg.name || pkg.id}>{pkg.name || pkg.id}</td><td class="truncate px-2 py-1.5 font-mono" title={pkg.version}>{pkg.version || '—'}</td><td class="truncate px-3 py-1.5 font-mono" title={pkg.newVersion}>{pkg.newVersion || '—'}</td></tr>{/each}</tbody></table></div>
+                  <div class="max-h-52 overflow-auto"><table class="w-full table-fixed text-left"><thead class="sticky top-0 bg-surface-200-800"><tr><th class="px-3 py-2">Name</th><th class="w-[24%] px-2 py-2">Current version</th><th class="w-[24%] px-3 py-2">New version</th></tr></thead><tbody>{#each source.packages as pkg}<tr class="border-t border-surface-200-800"><td class="truncate px-3 py-1.5 font-medium" title={pkg.name || pkg.id}>{pkg.name || pkg.id}</td><td class="truncate px-2 py-1.5 font-mono" title={packageVersions(pkg).current}>{packageVersions(pkg).current || '—'}</td><td class="truncate px-3 py-1.5 font-mono" title={packageVersions(pkg).next}>{packageVersions(pkg).next || '—'}</td></tr>{/each}</tbody></table></div>
                   {#if source.loading}<p class="border-t border-surface-300-700 px-3 py-2 text-surface-500" role="status">Updating {source.name} preview…</p>{:else if source.error}<p class="border-t border-error-500/40 bg-error-500/10 px-3 py-2 text-error-700-300" role="alert">{source.error}</p>{:else if source.plans.length}<dl class="grid grid-cols-[1fr_auto] gap-x-5 gap-y-1 border-t border-surface-300-700 px-3 py-2 font-mono"><dt>Transaction changes</dt><dd>{source.plans.reduce((total, item) => total + item.plan.changes.length, 0)}</dd><dt>Size to download</dt><dd>{formatBytes(source.plans.reduce((total, item) => total + item.plan.downloadSize, 0))}</dd><dt>Size required on disk</dt><dd>{formatBytes(source.plans.reduce((total, item) => total + item.plan.installedSize, 0))}</dd></dl>{:else}<p class="border-t border-surface-300-700 px-3 py-2 text-surface-500">No {source.name} updates selected.</p>{/if}
                 </div>
               {/each}
